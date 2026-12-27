@@ -363,7 +363,9 @@ class _DashboardHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("X-Frame-Options","DENY")
         self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-        self.send_header("Referrer-Policy","no-referrer")
+        # no-referrer causes Chromium to send Origin: null on same-origin form POSTs.
+        # Same-origin preserves the Origin header without sending referrers to other sites.
+        self.send_header("Referrer-Policy","same-origin")
         self.send_header("Cross-Origin-Resource-Policy","same-origin")
         self.send_header("Connection","close")
 
@@ -380,11 +382,19 @@ class _DashboardHandler(BaseHTTPRequestHandler):
         host=self.headers.get_all("Host",[])
         if host!=[self.server.authority]: return False
         if self.client_address[0]!="127.0.0.1": return False
-        if self.headers.get("Sec-Fetch-Site") not in (None,"same-origin","none"): return False
+        fetch_site=self.headers.get_all("Sec-Fetch-Site",[])
+        if fetch_site not in ([],["same-origin"],["none"]): return False
         origins=self.headers.get_all("Origin",[])
-        if post and origins!=[self.server.url.rstrip("/")]: return False
-        if origins and origins!=[self.server.url.rstrip("/")]: return False
-        return True
+        expected=[self.server.url.rstrip("/")]
+        if not post:
+            return not origins or origins==expected
+        if origins==expected:
+            return True
+        # Privacy modes may suppress/null the Origin even on genuine same-origin
+        # browser requests. Accept only an explicit browser-managed same-origin
+        # fetch signal, never a different real origin, same-site or cross-site.
+        # The caller must still authenticate and present the unpredictable CSRF token.
+        return origins in ([],["null"]) and fetch_site==["same-origin"]
 
     def _authenticated(self):
         # A fresh, random owner passcode is only printed in the launching terminal.

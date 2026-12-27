@@ -24,3 +24,7 @@ Live Mac acceptance (requires owner's computer and permissions): install, select
 - Mocked official-client launch/health and bounded reconnect; actual Mac tunnel enrollment remains an owner verification step.
 - Optional real FFmpeg video fixture tests verify metadata, JPEGs returned as MCP image content, audio and approximate scene analysis. They skip explicitly if compatible FFmpeg is unavailable; install current FFmpeg with `fd:` support for full media tests. Offline Whisper CLI wrapper uses a synthetic transcription fixture, not an installed model.
 - Missing workspace isolation, revocation and text excerpt pagination regressions.
+
+## v0.2.1 browser regression
+
+The loopback dashboard uses `Referrer-Policy: same-origin`; authenticated same-origin browser forms preserve their Origin header. A missing/null Origin is accepted only with explicit browser-managed `Sec-Fetch-Site: same-origin`, valid owner authentication and CSRF. Cross-site/same-site or mismatched Origin and stale or absent authorization remain refused. The Chromium test submits a real HTML registration form and changes access policy. To exercise it locally, install optional Playwright, then point `COMPCOMMAND_TEST_CHROMIUM` to an installed Chromium/Chrome browser executable (or install Playwright Chromium). The Ubuntu Python 3.12 CI job runs this test with an actual browser. No browser dependency is required for CompCommand runtime.

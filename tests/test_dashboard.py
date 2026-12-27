@@ -77,6 +77,7 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn("<script>dashboard test</script>",text)
         self.assertEqual(headers["X-Frame-Options"],"DENY")
         self.assertEqual(headers["Cache-Control"],"no-store")
+        self.assertEqual(headers["Referrer-Policy"],"same-origin")
         self.assertIn("default-src 'none'",headers["Content-Security-Policy"])
 
     def test_local_owner_session_authentication(self):
@@ -112,6 +113,18 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.post("workspace_policy",workspace="demo",policy="writable",headers={"Origin":""})[0],403)
         self.assertEqual(self.request("POST",body="action=approve",headers={"Content-Type":"application/x-www-form-urlencoded"})[0],403)
         self.assertFalse(Bridge(self.cfg).workspace("demo")[1]["writable"])
+
+    def test_privacy_mode_null_origin_requires_same_origin_and_csrf(self):
+        for site in (None,"cross-site","same-site","none"):
+            hdr={"Origin":"null"}
+            if site: hdr["Sec-Fetch-Site"]=site
+            self.assertEqual(self.post("workspace_policy",workspace="demo",policy="writable",headers=hdr)[0],403)
+        hdr={"Origin":"null","Sec-Fetch-Site":"same-origin"}
+        self.assertEqual(self.post("workspace_policy",workspace="demo",policy="writable",headers=hdr,authenticate=False)[0],401)
+        self.assertEqual(self.post("workspace_policy",workspace="demo",policy="writable",headers=hdr,csrf="invalid")[0],403)
+        self.assertEqual(self.post("workspace_policy",workspace="demo",policy="writable",headers={"Origin":"https://attacker.example","Sec-Fetch-Site":"same-origin"})[0],403)
+        self.assertEqual(self.post("workspace_policy",workspace="demo",policy="writable",headers=hdr)[0],303)
+        self.assertTrue(Bridge(self.cfg).workspace("demo")[1]["writable"])
 
     def test_register_workspace_policy_remove_and_scope(self):
         project=self.root.parent/"second"; project.mkdir()

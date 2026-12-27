@@ -2,7 +2,7 @@
 
 A Mac-first, local-first development bridge for working on any approved project from an MCP-capable assistant. Python 3.11+ · local files and processes · official MCP SDK · no CompCommand subscription, public listener, or custom relay service.
 
-**Version 0.2.0** is a focused developer workflow, not an unrestricted remote desktop or arbitrary shell. It does not copy Desktop Commander code, connect to that service, or alter its limits. The owner selects the folders and the exact build/test commands. A private connection to ChatGPT is a separate enrollment step; local Codex can use the server directly. No computer is enrolled merely by installing this.
+**Version 0.2.1** is a focused developer workflow, not an unrestricted remote desktop or arbitrary shell. It does not copy Desktop Commander code, connect to that service, or alter its limits. The owner selects the folders and the exact build/test commands. A private connection to ChatGPT is a separate enrollment step; local Codex can use the server directly. No computer is enrolled merely by installing this.
 
 ## What works
 
