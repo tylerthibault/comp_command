@@ -35,6 +35,11 @@ def main():
     connection.add_argument("--client",type=Path,help="Absolute trusted tunnel-client executable path.")
     connection.add_argument("--profile",default="compcommand")
     connection.add_argument("--reconnect",type=int,default=3,help="Bounded retries after an established session exits (0–5).")
+    combined=sub.add_parser("start",help="Start the owner dashboard and secure tunnel together.")
+    combined.add_argument("--no-browser",action="store_true",help="Keep the dashboard local without opening a browser.")
+    combined.add_argument("--client",type=Path,help="Absolute trusted tunnel-client executable path.")
+    combined.add_argument("--profile",default="compcommand")
+    combined.add_argument("--reconnect",type=int,default=3,help="Bounded retries after an established session exits (0–5).")
     permit=sub.add_parser("workspace-permission",help="Change file access for an existing workspace locally.")
     permit.add_argument("--workspace",required=True)
     permit.add_argument("--mode",choices=("read-only","writable"),required=True)
@@ -82,10 +87,25 @@ def main():
             with os.fdopen(fd,"w") as f: json.dump(result,f,indent=2); f.write("\n")
             b=Bridge(cfg)
             print(json.dumps({"created":str(cfg),"workspaces":b.workspaces()},indent=2)); return
+        if args.command in {"dashboard","start"} and not cfg.exists() and not cfg.is_symlink():
+            # First-run GUI setup starts with an empty authorization list.
+            # Never replace an existing file (including symlinks).
+            require(cfg.parent.resolve()==cfg.parent,"Use the real, non-symlinked config directory.")
+            private_dir(cfg.parent)
+            try:
+                fd=os.open(cfg,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+            except FileExistsError:
+                pass  # Another owner-local launcher created it; validate below.
+            else:
+                with os.fdopen(fd,"w") as f:
+                    json.dump({"version":1,"workspaces":{}},f,indent=2); f.write("\n")
         b=Bridge(cfg)
         if args.command=="dashboard":
             from .dashboard import serve_dashboard
             serve_dashboard(cfg,open_browser=not args.no_browser); return
+        if args.command=="start":
+            from .launcher import start
+            sys.exit(start(cfg,args.client,args.profile,args.reconnect,open_browser=not args.no_browser))
         if args.command=="connect":
             from .connection import connect
             sys.exit(connect(args.client,args.profile,args.reconnect))
@@ -190,4 +210,9 @@ def main():
         print(json.dumps(result,indent=2))
     except (BridgeError,OSError) as e:
         print(f"CompCommand: {e}",file=sys.stderr); sys.exit(1)
+def start_main():
+    """Optional installed ccstart entry point."""
+    sys.argv[1:1] = ['start']
+    main()
+
 if __name__=="__main__": main()

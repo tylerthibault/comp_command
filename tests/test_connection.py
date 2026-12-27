@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from compcommand.connection import connect
+from compcommand.connection import connect, _key, KEY_SERVICE, LEGACY_KEY_SERVICE
 from compcommand.core import BridgeError
 
 class LocalLauncher(unittest.TestCase):
@@ -19,7 +19,7 @@ class LocalLauncher(unittest.TestCase):
             calls.append((list(argv),dict(kwargs['env'])))
             return subprocess.CompletedProcess(argv,next(codes))
         with patch('compcommand.connection._key',return_value='private-key'), \
-             patch('compcommand.connection.subprocess.run',side_effect=fake), \
+             patch('compcommand.connection._run_client',side_effect=fake), \
              patch('compcommand.connection.time.monotonic',side_effect=clock), \
              patch('compcommand.connection.time.sleep'), redirect_stdout(io.StringIO()) as out:
             rc=connect(self.client)
@@ -37,5 +37,18 @@ class LocalLauncher(unittest.TestCase):
         rc,calls=self.run_fake(iter([0,1]),[0,1]); self.assertEqual(rc,1); self.assertEqual(len(calls),2)
     def test_invalid_profile(self):
         with self.assertRaises(BridgeError): connect(self.client,'../../bad')
+
+
+    def test_keychain_prefers_current_service_then_legacy(self):
+        with patch.dict('compcommand.connection.os.environ',{},clear=True), \
+             patch('compcommand.connection.sys.platform','darwin'), \
+             patch('compcommand.connection.getpass.getuser',return_value='owner'), \
+             patch('compcommand.connection.subprocess.run',side_effect=[
+                subprocess.CompletedProcess([],1,stdout=''),
+                subprocess.CompletedProcess([],0,stdout='legacy runtime key')
+             ]) as call:
+            self.assertEqual(_key(),'legacy runtime key')
+            services=[c.args[0][c.args[0].index('-s')+1] for c in call.call_args_list]
+            self.assertEqual(services,[KEY_SERVICE,LEGACY_KEY_SERVICE])
 
 if __name__=='__main__': unittest.main()

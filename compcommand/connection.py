@@ -2,14 +2,19 @@
 import getpass
 import os
 from pathlib import Path
+import signal
 import subprocess
+import threading
 import sys
 import time
 
 from .core import BridgeError, require, NAME
 from .jobs import environment
 
-KEY_SERVICE = 'CompCommand Runtime'
+# Existing installations used the first service. Retain the other as a
+# compatibility fallback; an explicitly supplied runtime env wins.
+KEY_SERVICE = 'CompCommand Tunnel Key'
+LEGACY_KEY_SERVICE = 'CompCommand Runtime'
 
 
 def _key():
@@ -17,16 +22,50 @@ def _key():
     if existing:
         return existing
     if sys.platform == 'darwin':
-        try:
-            response = subprocess.run(['/usr/bin/security', 'find-generic-password',
-                                      '-a', os.environ.get('USER') or getpass.getuser(),
-                                      '-s', KEY_SERVICE, '-w'], capture_output=True,
-                                      text=True, timeout=120, check=False)
-            if response.returncode == 0 and response.stdout.strip():
-                return response.stdout.strip()
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        for service in (KEY_SERVICE, LEGACY_KEY_SERVICE):
+            try:
+                response = subprocess.run(['/usr/bin/security', 'find-generic-password',
+                                          '-a', os.environ.get('USER') or getpass.getuser(),
+                                          '-s', service, '-w'], capture_output=True,
+                                          text=True, timeout=120, check=False)
+                if response.returncode == 0 and response.stdout.strip():
+                    return response.stdout.strip()
+            except (OSError, subprocess.TimeoutExpired):
+                pass
     return getpass.getpass('Runtime API key (hidden): ').strip()
+
+
+def _stop_child(proc):
+    # The official tunnel may launch a local stdio child. Stop the process
+    # group we created, not arbitrary matching processes on the owner's Mac.
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+    # Reap any remaining processes in the session, including a grandchild
+    # that ignored TERM after the main tunnel process already exited.
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+
+
+def _run_client(args, *, env, timeout=None):
+    proc = subprocess.Popen(args, env=env, start_new_session=True)
+    try:
+        return subprocess.CompletedProcess(args, proc.wait(timeout=timeout))
+    except (KeyboardInterrupt, subprocess.TimeoutExpired):
+        _stop_child(proc)
+        raise
+
+
+def _on_term(signum, frame):
+    raise KeyboardInterrupt
 
 
 def connect(client=None, profile='compcommand', reconnect=3):
@@ -59,14 +98,19 @@ def connect(client=None, profile='compcommand', reconnect=3):
     base = [str(path)]
     flags = ['--profile', profile, '--health.listen-addr', '127.0.0.1:0']
     print('  Checking tunnel configuration...', flush=True)
+    # When a terminal sends Ctrl+C only our parent process receives it,
+    # because the official client owns a separate group. SIGTERM must also
+    # unwind the child and dashboard rather than leaving them running.
+    main_thread = threading.current_thread() is threading.main_thread()
+    old_term = signal.signal(signal.SIGTERM, _on_term) if main_thread else None
     try:
-        check = subprocess.run(base+['doctor']+flags+['--explain'], env=env, timeout=120)
+        check = _run_client(base+['doctor']+flags+['--explain'], env=env, timeout=120)
         if check.returncode:
             raise BridgeError('Tunnel doctor failed. Review the local output; no reconnection attempted.')
         for attempt in range(reconnect+1):
             start=time.monotonic()
             print('  [CONNECT] Starting secure tunnel.', flush=True)
-            result = subprocess.run(base+['run']+flags, env=env)
+            result = _run_client(base+['run']+flags, env=env)
             elapsed = time.monotonic()-start
             # Respect normal exits and stop signals. Avoid looping on invalid keys or startup failure.
             if result.returncode == 0 or result.returncode < 0 or elapsed < 30 or attempt == reconnect:
@@ -82,4 +126,6 @@ def connect(client=None, profile='compcommand', reconnect=3):
     except OSError as e:
         raise BridgeError('Unable to launch the local tunnel client.') from e
     finally:
+        if main_thread:
+            signal.signal(signal.SIGTERM, old_term)
         env.pop('CONTROL_PLANE_API_KEY', None)

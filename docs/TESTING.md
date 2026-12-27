@@ -28,3 +28,9 @@ Live Mac acceptance (requires owner's computer and permissions): install, select
 ## v0.2.1 browser regression
 
 The loopback dashboard uses `Referrer-Policy: same-origin`; authenticated same-origin browser forms preserve their Origin header. A missing/null Origin is accepted only with explicit browser-managed `Sec-Fetch-Site: same-origin`, valid owner authentication and CSRF. Cross-site/same-site or mismatched Origin and stale or absent authorization remain refused. The Chromium test submits a real HTML registration form and changes access policy. To exercise it locally, install optional Playwright, then point `COMPCOMMAND_TEST_CHROMIUM` to an installed Chromium/Chrome browser executable (or install Playwright Chromium). The Ubuntu Python 3.12 CI job runs this test with an actual browser. No browser dependency is required for CompCommand runtime.
+
+## v0.3.0 project wizard and combined launcher
+
+- Browser setup wizard registers a bounded owner-selected folder, reviews file access, media configuration and fixed tasks, then saves only after explicit confirmation; existing configuration is preserved unless intentionally changed.
+- Replayed, stale and forged approvals, duplicate/overlapping workspace roots, invalid executable paths, and disallowed build variables are refused.
+- Real Chromium verifies guided project registration and local automatic sign-in; HTTP tests verify token replay/expiry, origin, cookie host binding and CSRF. Fake tunnel tests exercise one-command startup, normal exit, and Ctrl+C without enrolling or contacting a real tunnel.

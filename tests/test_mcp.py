@@ -55,7 +55,7 @@ class MCPWorkflow(unittest.IsolatedAsyncioTestCase):
                 async def call(name,**kw):
                     return self.payload(await client.call_tool(name,kw))
                 self.assertEqual((await call("list_workspaces"))["workspaces"][0]["name"],"demo")
-                self.assertEqual((await call("bridge_health"))["version"],"0.2.1")
+                self.assertEqual((await call("bridge_health"))["version"],"0.3.0")
                 first=await call("write_text",workspace="demo",path="hello.txt",text="initial",expected_sha256=None)
                 read=await call("read_text",workspace="demo",path="hello.txt")
                 self.assertEqual(read["sha256"],first["sha256"])

@@ -2,7 +2,7 @@
 
 A Mac-first, local-first development bridge for working on any approved project from an MCP-capable assistant. Python 3.11+ · local files and processes · official MCP SDK · no CompCommand subscription, public listener, or custom relay service.
 
-**Version 0.2.1** is a focused developer workflow, not an unrestricted remote desktop or arbitrary shell. It does not copy Desktop Commander code, connect to that service, or alter its limits. The owner selects the folders and the exact build/test commands. A private connection to ChatGPT is a separate enrollment step; local Codex can use the server directly. No computer is enrolled merely by installing this.
+**Version 0.3.0** is a focused developer workflow, not an unrestricted remote desktop or arbitrary shell. It does not copy Desktop Commander code, connect to that service, or alter its limits. The owner selects the folders and the exact build/test commands. A private connection to ChatGPT is a separate enrollment step; local Codex can use the server directly. No computer is enrolled merely by installing this.
 
 ## What works
 
@@ -40,27 +40,22 @@ The installer uses a dedicated Python venv, installs the pinned MCP SDK, runs te
 
 ## Owner dashboard and daily connection
 
-After upgrading, open a separate Terminal tab and run:
+Open both the connection and dashboard with one command after your tunnel is enrolled:
 
 ```bash
-CC="$HOME/.local/share/compcommand/current/bin/compcommand"
-"$CC" dashboard
+ccstart
 ```
 
-The dashboard opens a private web page on your Mac (loopback-only, random local port). Enter the username `owner` and the generated dashboard password printed in the launching Terminal. This is a temporary local credential, separate from the OpenAI runtime key. Register any specific repository, set read-only/writable access, define exact build/test tasks, inspect and approve pending jobs, cancel work, or revoke project access. Revocation does not delete project files. A task command can run project code with your local account privileges; keep approval enabled unless you deliberately trust that exact task. Each project has independently configured tasks. Independent projects can run jobs concurrently; jobs for the same project are serialized. Use `job_summary` for small status and tail reports before asking for full logs.
+If `~/.local/bin` is not on your PATH, use `"$HOME/.local/share/compcommand/current/bin/compcommand" start`. The connection and dashboard share one local session, and Ctrl+C stops both. Existing `connect` and `dashboard` commands remain available separately. The browser opens and signs in automatically with a one-use local launch token; no username or password to type. The dashboard still requires a private authenticated session, CSRF protection, and exact loopback origin validation. A separately launched no-browser dashboard retains the interactive local Basic-auth fallback. No dashboard is exposed over the tunnel.
 
-Once you already have an enrolled tunnel and existing `compcommand` profile:
+On the first launch, the dashboard starts with an empty private configuration and no authorized folders. Under **Projects → + Project setup wizard**, browse to an exact project directory, choose Read only or Read and edit, optionally enable local media tools, choose detected Git/npm/Python tasks or define a fixed custom executable and arguments, then review and authorize everything together. No permissions are written until you confirm the review. Existing projects have their own **Setup wizard** to adjust permissions and add tasks while preserving current tasks. Builds/installs remain locally approved by default; an explicit custom-task unattended option is available, but nothing silently gains broader access. File permissions and task execution are separate: even a read-only workspace can run an owner-approved task with your OS account privileges.
 
-```bash
-"$CC" connect
-```
-
-The launcher checks the tunnel with the official client's doctor, uses existing runtime credentials in the local environment or macOS Keychain (`CompCommand Runtime`), otherwise prompts privately. It retries a long-running session's unexpected nonzero exit up to three times with backoff, and stops on Ctrl+C, a failed health check, or a rapid startup/auth failure. It does **not** provision credentials, enroll a tunnel, change the plugin, or install a login/background service automatically. Use `--reconnect 0` for no retries. Your existing `dcr` alias can keep working or you can point it to `"$HOME/.local/share/compcommand/current/bin/compcommand" connect`.
+The launcher checks the configured official client with its doctor command, uses existing runtime credentials in the local environment or macOS Keychain (preferring `CompCommand Tunnel Key`, with legacy `CompCommand Runtime` fallback), then privately prompts if neither exists. Bounded reconnects remain supported. It does not enroll a tunnel or create credentials.
 
 The owner may save the existing restricted tunnel runtime key once in macOS Keychain with this prompt (do not enter it in chat):
 
 ```bash
-/usr/bin/security add-generic-password -U -a "$USER" -s "CompCommand Runtime" -w
+/usr/bin/security add-generic-password -U -a "$USER" -s "CompCommand Tunnel Key" -w
 ```
 
 ## File cleanup and optional local video review

@@ -12,8 +12,10 @@ import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 import webbrowser
 
+from . import __version__
 from .core import Bridge, BridgeError, MAX_FILE, NAME, TASK_ENV_KEYS, require, sha, within
 from .jobs import ACTIVE, JOB_ID, Jobs, dump_atomic
+from .dashboard_session import DashboardSession, open_dashboard_browser
 
 MAX_FORM = 64 * 1024
 
@@ -190,6 +192,8 @@ def _remove_media(config, form):
 
 
 STYLE = '''
+.wizard-progress{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:20px}.wizard-progress span{border-bottom:3px solid #35465a;padding:9px 4px;color:#9db0c5;font-size:13px}.wizard-progress span.active{border-color:#56d9de;color:#e2ffff;font-weight:700}.wizard-progress span.done{border-color:#528b77;color:#a9dfcb}.wizard h3{margin-top:16px}.wizard-choice{display:flex;align-items:start;gap:10px;padding:10px;border:1px solid #35465a;border-radius:8px;cursor:pointer}.wizard-choice span{display:grid;gap:3px}.wizard-choice small,.wizard-review-task small{color:#a6b6c8;font-weight:400}.wizard-folders{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:6px;max-height:270px;overflow:auto;border:1px solid #35465a;padding:10px;margin:12px 0}.wizard-folder{display:flex;justify-content:space-between;gap:10px;background:#163045;padding:9px;border-radius:6px}.wizard-review-task{padding:10px;border-bottom:1px solid #344557}
+
 :root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color-scheme:dark;--bg:#0b111b;--card:#111c2b;--line:#25364a;--muted:#94a7bd;--accent:#56d9de;--purple:#b79aff;--text:#e9f0f8}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top left,#14283b,var(--bg) 50%);color:var(--text);min-height:100vh}main{max-width:1100px;margin:auto;padding:30px 24px 60px}header{display:flex;align-items:center;justify-content:space-between;gap:16px}header h1{font-weight:750;font-size:31px;letter-spacing:-1px;margin:8px 0}.mark{color:var(--accent)}.brand{font-size:12px;letter-spacing:3px;font-weight:700;color:var(--purple)}p{line-height:1.5}.muted{color:var(--muted);font-size:13px}.tag{font-size:12px;color:var(--muted);padding:5px 9px;border:1px solid var(--line);border-radius:6px;white-space:nowrap}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;margin:15px 0;padding:20px;overflow:auto}.workspace{border-bottom:1px solid var(--line);padding:15px 0}.workspace:last-child{border:0}.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.stack{display:grid;gap:8px}.actions{display:flex;gap:7px;flex-wrap:wrap}.inline{display:inline}.good{color:#7de5a4}.warn{color:#ffcb78}h2{font-size:19px;margin-top:0}h3{font-size:16px;margin:0}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}button,.button{font:inherit;color:var(--text);background:#24354a;border:1px solid #415672;border-radius:7px;padding:8px 13px;cursor:pointer;text-decoration:none;display:inline-block}button:hover,.button:hover{background:#304760;text-decoration:none}.primary{background:#15686f;border-color:#3eabb0;font-weight:650}.danger{border-color:#8f4456;color:#ffb5c2}input:not([type=checkbox]),select,textarea{width:100%;padding:8px 10px;background:#0c1420;color:var(--text);border:1px solid var(--line);border-radius:6px;font:inherit}label{display:block;font-size:13px;font-weight:600}.field{display:grid;gap:5px}textarea,code,pre{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}textarea{min-height:66px;font-size:12px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}details{margin:13px 0}summary{cursor:pointer;color:var(--accent);font-weight:600}table{width:100%;border-collapse:collapse;font-size:13px;text-align:left}th{color:var(--muted);font-weight:600}td,th{padding:10px 8px;border-bottom:1px solid var(--line)}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#080e18;padding:12px;border-radius:6px;margin:7px 0;font-size:12px}code{overflow-wrap:anywhere;color:#d9c6ff}.flash{border:1px solid #367a70;background:#102b2a;padding:12px;border-radius:8px}.error{border-color:#9b4c5f;background:#321d27}footer{font-size:12px;color:var(--muted);margin-top:24px}.title{margin:0;color:var(--muted)}.job-status{font-weight:600}@media(max-width:650px){.grid{grid-template-columns:1fr}main{padding:16px}header{align-items:start;flex-direction:column}.card{padding:14px}.table{overflow:auto}}
 '''
 
@@ -198,7 +202,7 @@ def _page(title, body):
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>{esc(title)} · CompCommand</title><style>{STYLE}</style></head><body><main>'
             '<header><div><div class="brand">PRIVATE DEVELOPMENT BRIDGE</div><h1><span class="mark">COMP</span>COMMAND</h1>'
-            '<p class="title">Owner control panel</p></div><span class="tag good">● Local session · 127.0.0.1</span></header>'
+            f'<p class="title">Owner control panel</p></div><span class="tag good">● Local session · v{esc(__version__)}</span></header>'
             + body + '<footer>Local device only. Remote MCP clients cannot change permissions or approve jobs. '
             'Approved tasks run with your account privileges, not in an OS sandbox. Same-account local processes are not a security boundary.</footer></main></body></html>')
 
@@ -261,7 +265,7 @@ def _media_panel(token, workspace, media, revision):
 
 
 def _workspace_panel(b, token):
-    out = ['<section class="card"><div class="row"><h2>Projects</h2><span class="tag">' + str(len(b.roots)) + ' authorized</span></div>']
+    out = ['<section class="card"><div class="row"><h2>Projects</h2><div class="actions"><span class="tag">' + str(len(b.roots)) + ' authorized</span><a class="button primary" href="/setup">+ Project setup wizard</a></div></div>']
     for w in b.workspaces():
         name = w["name"]; root, policy = b.workspace(name, allow_unavailable=True); writable = w["writable"]
         availability = '<span class="tag warn">Unavailable</span>' if not w.get("available", True) else ""
@@ -270,7 +274,7 @@ def _workspace_panel(b, token):
                    f'<p class="muted"><code>{esc(root)}</code></p></div><div class="actions">'
                    + _form(token,"workspace_policy",{"workspace":name,"policy":"read-only" if writable else "writable","revision":revision},
                            _button("Make read-only" if writable else "Allow edits"),inline=True)
-                   + _form(token,"workspace_policy",{"workspace":name,"policy":"remove","revision":revision},_button("Remove access","danger"),inline=True)
+                   + f'<a class="button" href="/setup?{esc(urlencode({"workspace":name}))}">Setup wizard</a>' + _form(token,"workspace_policy",{"workspace":name,"policy":"remove","revision":revision},_button("Remove access","danger"),inline=True)
                    + '</div></div>' + _task_panel(token,name,policy.get("tasks",{}),revision) + _media_panel(token,name,policy.get("media"),revision) + '</div>')
     registration = ('<div class="grid"><label class="field">Project name<input name="name" maxlength="64" required placeholder="reelforge"></label>'
                     '<label class="field">Absolute project directory<input name="root" maxlength="2048" required placeholder="~/Developer/Project"></label></div>'
@@ -337,12 +341,20 @@ class _DashboardServer(ThreadingHTTPServer):
     def __init__(self, config):
         self.config=Path(config).expanduser().absolute()
         Bridge(self.config)  # Validate before binding or launching the browser.
+        from .wizard import Drafts
+        self.setup_drafts=Drafts()
         self.csrf=secrets.token_urlsafe(32)
         self.owner_password=secrets.token_urlsafe(24)
         self._auth_value=("owner:"+self.owner_password).encode("ascii")
         super().__init__(("127.0.0.1",0), _DashboardHandler)
         self.authority=f"127.0.0.1:{self.server_port}"
         self.url=f"http://{self.authority}/"
+        self.browser_session=DashboardSession(self.server_port)
+
+    def server_close(self):
+        if hasattr(self,"browser_session"):
+            self.browser_session.close()
+        super().server_close()
 
 
 class _DashboardHandler(BaseHTTPRequestHandler):
@@ -380,12 +392,12 @@ class _DashboardHandler(BaseHTTPRequestHandler):
 
     def _valid_origin(self, post=False):
         host=self.headers.get_all("Host",[])
-        if host!=[self.server.authority]: return False
+        if len(host)!=1 or host[0] not in (self.server.authority,self.server.browser_session.authority): return False
         if self.client_address[0]!="127.0.0.1": return False
         fetch_site=self.headers.get_all("Sec-Fetch-Site",[])
         if fetch_site not in ([],["same-origin"],["none"]): return False
         origins=self.headers.get_all("Origin",[])
-        expected=[self.server.url.rstrip("/")]
+        expected=[f"http://{host[0]}"]
         if not post:
             return not origins or origins==expected
         if origins==expected:
@@ -397,6 +409,7 @@ class _DashboardHandler(BaseHTTPRequestHandler):
         return origins in ([],["null"]) and fetch_site==["same-origin"]
 
     def _authenticated(self):
+        if self.server.browser_session.authenticated(self): return True
         # A fresh, random owner passcode is only printed in the launching terminal.
         # Loopback and CSRF alone cannot authenticate other local OS users.
         headers=self.headers.get_all("Authorization",[])
@@ -414,6 +427,11 @@ class _DashboardHandler(BaseHTTPRequestHandler):
         return _page("Dashboard",_jobs_panel(Jobs(b),self.server.csrf)+_workspace_panel(b,self.server.csrf))
 
     def do_GET(self):
+        try:
+            if urlsplit(self.path).path=="/launch":
+                self.server.browser_session.handle_launch(self); return
+        except ValueError:
+            self._error("Invalid dashboard URL."); return
         if not self._valid_origin():
             self._error("Only the direct local dashboard origin is permitted.",HTTPStatus.FORBIDDEN); return
         if not self._authenticated():
@@ -423,6 +441,10 @@ class _DashboardHandler(BaseHTTPRequestHandler):
             require(not parsed.scheme and not parsed.netloc, "Invalid dashboard URL.")
             if parsed.path=="/" and not parsed.query:
                 self._respond(self._main())
+            elif parsed.path=="/setup":
+                from .wizard import start
+                fields=parse_qs(parsed.query,keep_blank_values=True,max_num_fields=2)
+                self._respond(start(self.server,fields))
             elif parsed.path=="/job":
                 fields=parse_qs(parsed.query,keep_blank_values=True,max_num_fields=2)
                 jid=_one(fields,"id","")
@@ -450,12 +472,19 @@ class _DashboardHandler(BaseHTTPRequestHandler):
             try: raw=self.rfile.read(length)
             except (OSError, TimeoutError): raise BridgeError("Incomplete form.") from None
             require(len(raw)==length,"Incomplete form.")
-            form=parse_qs(raw.decode("utf-8"),keep_blank_values=True,max_num_fields=20)
+            form=parse_qs(raw.decode("utf-8"),keep_blank_values=True,max_num_fields=64)
             csrf=_one(form,"csrf","")
             if not secrets.compare_digest(csrf,self.server.csrf):
                 self._error("Invalid dashboard form token.",HTTPStatus.FORBIDDEN); return
             action=_one(form,"action","")
-            if action in ("approve","cancel"):
+            if action in ("wizard_project","wizard_review","wizard_commit"):
+                from .wizard import options, review, commit
+                if action=="wizard_project":
+                    self._respond(options(self.server,_one(form,"name",""),_one(form,"root",""))); return
+                if action=="wizard_review":
+                    self._respond(review(self.server,form)); return
+                commit(self.server,form); location="/"
+            elif action in ("approve","cancel"):
                 jid=_one(form,"job",""); require(JOB_ID.fullmatch(jid),"Invalid job ID.")
                 jobs=Jobs(Bridge(self.server.config))
                 if action=="approve": jobs.approve(jid)
@@ -481,8 +510,7 @@ def create_dashboard(config):
 def serve_dashboard(config, open_browser=True):
     """Run the local owner dashboard until Ctrl+C. No network or MCP registration."""
     with create_dashboard(config) as server:
-        print(f"CompCommand owner dashboard: {server.url}\nUsername: owner\nOne-session passcode: {server.owner_password}\nEnter these in the local browser prompt. Never share the passcode.\nPress Ctrl+C to close.",flush=True)
-        if open_browser:
-            webbrowser.open(server.url,new=1)
+        open_dashboard_browser(server,open_browser)
+        print("Press Ctrl+C to close.",flush=True)
         try: server.serve_forever(poll_interval=.25)
         except KeyboardInterrupt: pass

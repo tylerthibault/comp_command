@@ -188,6 +188,54 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.post("remove_task",workspace="demo",name="build")[0],303)
         self.assertNotIn("build",Bridge(self.cfg).workspace("demo")[1]["tasks"])
 
+    def test_wizard_review_atomic_setup_and_exact_named_task(self):
+        import re
+        project=self.root.parent/"wizard-project";project.mkdir()
+        st=project.stat();identity=json.dumps([st.st_dev,st.st_ino])
+        self.assertEqual(self.request(path="/setup",authenticate=False)[0],401)
+        self.assertEqual(self.request(path="/setup")[0],200)
+        self.assertEqual(self.post("wizard_project",name="new-project",root=str(project))[0],200)
+        form=dict(name="new-project",root=str(project),identity=identity,revision="",access="writable",
+                  media="yes",ffmpeg=sys.executable,ffprobe=sys.executable,
+                  task_name="local-test",task_executable=sys.executable,task_args="-c\nprint('hello')",
+                  task_timeout="30",task_env="CI=true")
+        self.assertEqual(self.post("wizard_review",**dict(form,task_env="API_KEY=private"))[0],400)
+        status,html,_=self.post("wizard_review",**form)
+        self.assertEqual(status,200);self.assertIn("Review and authorize",html)
+        self.assertIn("local-test",html);self.assertIn("Owner approval",html)
+        self.assertNotIn("new-project",Bridge(self.cfg).roots)
+        draft=re.search(r'name="draft" value="([^"]+)"',html).group(1)
+        self.assertEqual(self.post("wizard_commit",draft=draft)[0],400)
+        self.assertEqual(self.post("wizard_commit",draft=draft,confirm="yes",csrf="bad")[0],403)
+        self.assertNotIn("new-project",Bridge(self.cfg).roots)
+        self.assertEqual(self.post("wizard_commit",draft=draft,confirm="yes")[0],303)
+        policy=Bridge(self.cfg).workspace("new-project")[1]
+        self.assertTrue(policy["writable"]);self.assertIn("media",policy)
+        self.assertEqual(policy["tasks"]["local-test"],{"argv":[sys.executable,"-c","print('hello')"],"timeout_sec":30,"env":{"CI":"true"},"auto_approve":False})
+        self.assertEqual(self.post("wizard_commit",draft=draft,confirm="yes")[0],400)
+        job=Jobs(Bridge(self.cfg)).request("new-project","local-test")
+        self.assertEqual(job["status"],"pending_approval")
+
+    def test_wizard_existing_project_preserves_tasks_and_refuses_stale_review(self):
+        import re
+        old=Bridge(self.cfg).workspace("demo")[1]
+        self.assertIn("Existing tasks will be preserved",self.request(path="/setup?workspace=demo")[1])
+        st=self.root.stat()
+        form=dict(name="demo",root=str(self.root),identity=json.dumps([st.st_dev,st.st_ino]),
+                  revision=_workspace_revision(Bridge(self.cfg),"demo"),access="writable")
+        status,html,_=self.post("wizard_review",**form);self.assertEqual(status,200)
+        draft=re.search(r'name="draft" value="([^"]+)"',html).group(1)
+        self.assertEqual(self.post("workspace_policy",workspace="demo",policy="writable")[0],303)
+        self.assertEqual(self.post("wizard_commit",draft=draft,confirm="yes")[0],400)
+        form.update(revision=_workspace_revision(Bridge(self.cfg),"demo"),access="read-only")
+        status,html,_=self.post("wizard_review",**form);self.assertEqual(status,200)
+        draft=re.search(r'name="draft" value="([^"]+)"',html).group(1)
+        self.assertEqual(self.post("wizard_commit",draft=draft,confirm="yes")[0],303)
+        policy=Bridge(self.cfg).workspace("demo")[1]
+        self.assertFalse(policy["writable"]);self.assertEqual(policy["tasks"],old["tasks"])
+        self.assertEqual(self.post("wizard_project",name="unsafe",root=str(Path.home()))[0],400)
+        self.assertEqual(self.post("wizard_project",name="overlap",root=str(self.root))[0],400)
+
     def test_inspect_approve_runs_exact_task_and_escapes_output(self):
         job=Jobs(Bridge(self.cfg)).request("demo","test"); jid=job["id"]
         self.assertEqual(job["status"],"pending_approval")

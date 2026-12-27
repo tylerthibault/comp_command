@@ -32,6 +32,14 @@ try: os.replace(tmp,p)
 finally: tmp.unlink(missing_ok=True)
 PY
 success=1
+# Offer a single combined launcher without replacing an existing command/alias.
+launcher="$HOME/.local/bin/ccstart"
+if [ -z "${COMPCOMMAND_INSTALL_DIR:-}" ] && mkdir -p "$HOME/.local/bin"; then
+    if [ ! -e "$launcher" ] && [ ! -L "$launcher" ]; then
+        ln -s "$prefix/current/bin/ccstart" "$launcher" || printf 'Could not create optional ccstart shortcut.\n'
+    fi
+fi
+printf 'Combined launcher: %s/current/bin/ccstart (or ccstart when ~/.local/bin is on PATH)\n' "$prefix"
 printf '\nCompCommand is installed and its test suite passed.\n'
 printf 'Executable: %s/current/bin/compcommand\n' "$prefix"
 printf 'Nothing is running or connected. Review README.md for setup.\n'
