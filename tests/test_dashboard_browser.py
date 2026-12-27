@@ -31,6 +31,20 @@ class DashboardBrowser(unittest.TestCase):
                     try:
                         context=browser.new_context(http_credentials={"username":"owner","password":dashboard.owner_password})
                         page=context.new_page();page.goto(dashboard.url)
+                        page.get_by_role("link",name="Updates",exact=True).click()
+                        self.assertIn("Running version",page.locator("main").inner_text())
+                        from unittest.mock import patch
+                        with patch.object(dashboard.updates,"check") as check:
+                            page.get_by_role("button",name="Check for updates").click()
+                            check.assert_called_once()
+                        dashboard.updates.state="available"
+                        dashboard.updates.version="9.0.0"; dashboard.updates.commit="a"*40
+                        page.get_by_role("link",name="Refresh status").click()
+                        self.assertIn("9.0.0",page.locator("main").inner_text())
+                        with patch.object(dashboard.updates,"install") as install:
+                            page.get_by_role("button",name="Install update").click()
+                            install.assert_called_once_with("a"*40)
+                        page.get_by_role("link",name="Dashboard",exact=True).click()
                         page.get_by_role("link",name="+ Project setup wizard").click()
                         page.get_by_label("Project name").fill("browser-project")
                         page.get_by_label("Project directory").fill(str(project))

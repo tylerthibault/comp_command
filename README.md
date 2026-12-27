@@ -2,7 +2,7 @@
 
 A Mac-first, local-first development bridge for working on any approved project from an MCP-capable assistant. Python 3.11+ · local files and processes · official MCP SDK · no CompCommand subscription, public listener, or custom relay service.
 
-**Version 0.3.0** is a focused developer workflow, not an unrestricted remote desktop or arbitrary shell. It does not copy Desktop Commander code, connect to that service, or alter its limits. The owner selects the folders and the exact build/test commands. A private connection to ChatGPT is a separate enrollment step; local Codex can use the server directly. No computer is enrolled merely by installing this.
+**Version 0.3.1** is a focused developer workflow, not an unrestricted remote desktop or arbitrary shell. It does not copy Desktop Commander code, connect to that service, or alter its limits. The owner selects the folders and the exact build/test commands. A private connection to ChatGPT is a separate enrollment step; local Codex can use the server directly. No computer is enrolled merely by installing this.
 
 ## What works
 
@@ -47,6 +47,12 @@ ccstart
 ```
 
 If `~/.local/bin` is not on your PATH, use `"$HOME/.local/share/compcommand/current/bin/compcommand" start`. The connection and dashboard share one local session, and Ctrl+C stops both. Existing `connect` and `dashboard` commands remain available separately. The browser opens and signs in automatically with a one-use local launch token; no username or password to type. The dashboard still requires a private authenticated session, CSRF protection, and exact loopback origin validation. A separately launched no-browser dashboard retains the interactive local Basic-auth fallback. No dashboard is exposed over the tunnel.
+
+### Update CompCommand from CCW
+
+Open **Updates → Check for updates**. The dashboard checks the official project’s main branch and shows the newer stable version and exact revision. Select **Install update** to stage the new runtime, run its full test suite and installed smoke test, and atomically activate it only after success. Refresh the status while it runs; the installer output is available locally. Select **Restart CompCommand** to reconnect and reopen the dashboard when launched with `ccstart`. If you launched the dashboard and tunnel separately, switch to `ccstart` once after installation. No project registration, repeated shell commands, or remote approval changes are required. The same page lists already registered project update tasks (for example, update-reelforge); prepare or inspect a job, then approve its exact command in the existing Jobs view. Credentials, existing projects, permissions and the previous runtime are retained.
+
+The updater is owner-dashboard-only and is not callable by MCP. It does not accept repository URLs, shell commands, or arbitrary release revisions from forms. Only install repository revisions you trust. Keep the application running while installing; finish running jobs first.
 
 On the first launch, the dashboard starts with an empty private configuration and no authorized folders. Under **Projects → + Project setup wizard**, browse to an exact project directory, choose Read only or Read and edit, optionally enable local media tools, choose detected Git/npm/Python tasks or define a fixed custom executable and arguments, then review and authorize everything together. No permissions are written until you confirm the review. Existing projects have their own **Setup wizard** to adjust permissions and add tasks while preserving current tasks. Builds/installs remain locally approved by default; an explicit custom-task unattended option is available, but nothing silently gains broader access. File permissions and task execution are separate: even a read-only workspace can run an owner-approved task with your OS account privileges.
 

@@ -17,6 +17,7 @@ from . import __version__
 from .core import Bridge, BridgeError, MAX_FILE, NAME, TASK_ENV_KEYS, require, sha, within
 from .jobs import ACTIVE, JOB_ID, Jobs, dump_atomic
 from .dashboard_session import DashboardSession, open_dashboard_browser
+from .updates import Updates
 
 MAX_FORM = 64 * 1024
 
@@ -335,6 +336,52 @@ def _job_panel(jobs, token, job_id, offset=0):
     return "".join(out)
 
 
+def _updates_panel(server):
+    state, message, version, commit = server.updates.snapshot()
+    out = ['<section class="card"><div class="row"><h2>CompCommand updates</h2><a href="/">Dashboard</a></div>',
+           f'<p>Running version <strong>{esc(__version__)}</strong></p>',
+           '<p class="muted">Source: github.com/tylerthibault/comp_command · main. Only the local owner can install an update. Your projects, permissions and keys are retained.</p>',
+           f'<p class="flash">{esc(message)}</p>']
+    if version and commit:
+        out.append(f'<p>Available version <strong>{esc(version)}</strong> · <code>{esc(commit)}</code></p>')
+    if state == "available":
+        out.append('<p>The installer runs repository-owned code and tests on your Mac. Only install a revision you trust. The previous runtime is retained.</p>')
+        out.append(_form(server.csrf,"update_install",{"commit":commit},_button("Install update","primary")))
+    elif state == "installed":
+        if server.updates.restart is not None:
+            out.append(_form(server.csrf,"update_restart",body=_button("Restart CompCommand","primary")))
+        else:
+            out.append('<p>Close the older ccr and ccw sessions, then launch ccstart once.</p>')
+    elif state not in {"checking","installing","restarting"}:
+        out.append(_form(server.csrf,"update_check",body=_button("Check for updates","primary")))
+    if server.updates.log:
+        out.append(f'<details><summary>Installer output</summary><pre>{esc(server.updates.log)}</pre></details>')
+    out.append('<p><a class="button" href="/updates">Refresh status</a></p></section>')
+    b = Bridge(server.config)
+    jobs = Jobs(b)
+    out.append('<section class="card"><h2>Project updates</h2><p class="muted">Use your existing registered update tasks. Review the exact command before it runs; no need to register it again.</p>')
+    found = False
+    for name,w in sorted(b.data["workspaces"].items()):
+        for task,spec in sorted(w.get("tasks",{}).items()):
+            if not task.startswith("update-") or task == "update-compcommand": continue
+            found = True
+            out.append(f'<div class="workspace"><h3>{esc(name)} · {esc(task)}</h3><pre>{esc(json.dumps(spec["argv"],ensure_ascii=False))}</pre>')
+            if spec.get("auto_approve"):
+                out.append('<p class="warn">This task is already configured for automatic approval; use the project wizard to require review before running.</p>')
+            elif _has_active_jobs(b,name,task):
+                active = next((jobs._get(p.stem) for p in jobs.dir.glob("*.json") if JOB_ID.fullmatch(p.stem) and
+                               jobs._get(p.stem)["workspace"]==name and jobs._get(p.stem)["task"]==task and
+                               jobs._get(p.stem)["status"] in ACTIVE),None)
+                if active is not None:
+                    out.append(f'<a class="button" href="/job?{esc(urlencode({"id":active["id"]}))}">View current update job</a>')
+            else:
+                out.append(_form(server.csrf,"project_update",{"workspace":name,"task":task,"revision":_workspace_revision(b,name)},_button("Prepare project update")))
+            out.append("</div>")
+    if not found: out.append('<p class="muted">No project update tasks are registered yet. Your CompCommand update above does not need one.</p>')
+    out.append("</section>")
+    return "".join(out)
+
+
 class _DashboardServer(ThreadingHTTPServer):
     daemon_threads=True
     allow_reuse_address=False
@@ -344,6 +391,7 @@ class _DashboardServer(ThreadingHTTPServer):
         Bridge(self.config)  # Validate before binding or launching the browser.
         from .wizard import Drafts
         self.setup_drafts=Drafts()
+        self.updates=Updates(self.config)
         self.csrf=secrets.token_urlsafe(32)
         self.owner_password=secrets.token_urlsafe(24)
         self._auth_value=("owner:"+self.owner_password).encode("ascii")
@@ -361,6 +409,7 @@ class _DashboardServer(ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
     def server_close(self):
+        if hasattr(self,"updates"): self.updates.close()
         if hasattr(self,"browser_session"):
             self.browser_session.close()
         super().server_close()
@@ -433,7 +482,7 @@ class _DashboardHandler(BaseHTTPRequestHandler):
 
     def _main(self):
         b=Bridge(self.server.config)
-        return _page("Dashboard",_jobs_panel(Jobs(b),self.server.csrf)+_workspace_panel(b,self.server.csrf))
+        return _page("Dashboard",'<section class="card row"><div><h2>Software updates</h2><p class="muted">Install new CompCommand versions without registering tasks.</p></div><a class="button primary" href="/updates">Updates</a></section>'+_jobs_panel(Jobs(b),self.server.csrf)+_workspace_panel(b,self.server.csrf))
 
     def do_GET(self):
         try:
@@ -450,6 +499,8 @@ class _DashboardHandler(BaseHTTPRequestHandler):
             require(not parsed.scheme and not parsed.netloc, "Invalid dashboard URL.")
             if parsed.path=="/" and not parsed.query:
                 self._respond(self._main())
+            elif parsed.path=="/updates" and not parsed.query:
+                self._respond(_page("Updates", _updates_panel(self.server)))
             elif parsed.path=="/setup":
                 from .wizard import start
                 fields=parse_qs(parsed.query,keep_blank_values=True,max_num_fields=2)
@@ -486,7 +537,30 @@ class _DashboardHandler(BaseHTTPRequestHandler):
             if not secrets.compare_digest(csrf,self.server.csrf):
                 self._error("Invalid dashboard form token.",HTTPStatus.FORBIDDEN); return
             action=_one(form,"action","")
-            if action in ("wizard_project","wizard_review","wizard_commit"):
+            if action in ("update_check","update_install","update_restart"):
+                updates = self.server.updates
+                if action == "update_check": updates.check()
+                elif action == "update_install": updates.install(_one(form,"commit",""))
+                else:
+                    restart = updates.request_restart()
+                    try:
+                        self._respond(_page("Restarting", '<section class="card"><h2>Restarting CompCommand</h2><p>The new dashboard will open automatically.</p></section>'))
+                    finally: restart()
+                    return
+                location="/updates"
+            elif action == "project_update":
+                require(self.server.updates.snapshot()[0] not in {"installing","restarting"},
+                        "Wait for the CompCommand update to finish.")
+                name,task = _one(form,"workspace",""),_one(form,"task","")
+                b = Bridge(self.server.config)
+                _,w=b.workspace(name); _require_current(b,name,form)
+                require(task.startswith("update-") and task!="update-compcommand" and task in w.get("tasks",{}) and
+                        not w["tasks"][task].get("auto_approve"),"Choose an existing owner-reviewed project update task.")
+                jobs=Jobs(b)
+                _,_,signature=jobs._task(name,task)
+                job=jobs.request(name,task,expected_signature=signature,force_manual=True,unique=True)
+                location=f'/job?{urlencode({"id":job["id"]})}'
+            elif action in ("wizard_project","wizard_review","wizard_commit"):
                 from .wizard import options, review, commit
                 if action=="wizard_project":
                     self._respond(options(self.server,_one(form,"name",""),_one(form,"root",""))); return
@@ -496,7 +570,9 @@ class _DashboardHandler(BaseHTTPRequestHandler):
             elif action in ("approve","cancel"):
                 jid=_one(form,"job",""); require(JOB_ID.fullmatch(jid),"Invalid job ID.")
                 jobs=Jobs(Bridge(self.server.config))
-                if action=="approve": jobs.approve(jid)
+                if action=="approve":
+                    require(self.server.updates.snapshot()[0] != "installing", "Wait for the software update to finish.")
+                    jobs.approve(jid)
                 else: jobs.cancel(jid,local=True)
                 location=f'/job?{urlencode({"id":jid})}'
             elif action in {"register_workspace","workspace_policy","register_task","remove_task","configure_media","remove_media"}:

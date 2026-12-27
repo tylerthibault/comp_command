@@ -75,20 +75,26 @@ class Jobs:
                 if local or j["workspace"] in self.bridge.roots: rows.append(self._visible(j,local))
             except BridgeError: continue
         return sorted(rows,key=lambda j:j["created_at"],reverse=True)[:100]
-    def request(self,workspace,task):
-        # Fresh config even in a persistent server.
+    def request(self,workspace,task,*,expected_signature=None,force_manual=False,unique=False):
+        # Fresh config even in a persistent server. Verify an owner-dashboard
+        # reviewed task under the same lock that enqueues the job.
         self.bridge=Bridge(self.bridge.config)
-        _,t,signature=self._task(workspace,task)
         with self.bridge.mutation():
+            self.bridge=Bridge(self.bridge.config)
+            _,t,signature=self._task(workspace,task)
+            require(expected_signature is None or expected_signature==signature,
+                    "Task authorization changed since review.")
             active=[j for p in self.dir.glob("*.json") if JOB_ID.fullmatch(p.stem)
                     for j in [self._get(p.stem)] if j["status"] in ACTIVE]
             require(len(active)<25,"Too many active jobs; cancel or finish pending jobs locally.")
+            require(not unique or not any(j["workspace"]==workspace and j["task"]==task for j in active),
+                    "An update job already exists. Refresh to inspect it.")
             j={"id":uuid.uuid4().hex,"workspace":workspace,"task":task,"signature":signature,
                "root_signature":self._root_signature(workspace),
                "status":"pending_approval","created_at":time.time(),"exit_code":None,
                "output_truncated":False,"cancel_requested":False}
             self._save(j)
-        if t.get("auto_approve",False):
+        if not force_manual and t.get("auto_approve",False):
             try: self.approve(j["id"],automatic=True)
             except BridgeError as e:
                 status=self.status(j["id"]); status["warning"]=str(e); return status
