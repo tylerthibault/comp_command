@@ -29,3 +29,7 @@ If using zsh, start a bash shell for the input command. Confirm that the tunnel 
 7. Only after end-to-end verification, consider authorizing the actual ReelForge folder. If this Dot cannot discover/use the custom plugin, use local Codex rather than exposing an unauthenticated public endpoint.
 
 Use the current [connect and test plugin guide](https://developers.openai.com/plugins/deploy/connect-chatgpt). Connection success requires a real tool response through the intended client, not merely a successful local build or online tunnel.
+
+## Existing enrolled installation (v0.2)
+
+After installing a reviewed release, stop the old foreground tunnel and use `compcommand connect` (the installed executable path from README). It uses your existing `compcommand` profile and runtime key; it does not redeclare the tunnel or plugin. Use `compcommand dashboard` in a separate tab for owner-only project and approval management. It must never be made a public service. If ChatGPT's custom plugin still lists old tools, refresh the existing plugin's discovered tools using its authenticated UI and review the added tool permissions. Test `bridge_health` and the disposable sandbox before authorizing real projects.

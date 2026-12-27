@@ -15,3 +15,12 @@ Run `python -m unittest discover -s tests -v` after any change.
 | Actual installed console script outside the checkout | `scripts/smoke_installed.py` run by installer and CI |
 
 Live Mac acceptance (requires owner's computer and permissions): install, select a disposable workspace, verify SDK discovery, create/read/patch a sandbox file, request/approve/finish a harmless task, reject hidden/out-of-scope paths, disconnect. Then connect the intended ChatGPT/Dot client privately and repeat. Do not call live connection tested until the actual tool response has been observed. The Linux and macOS CI workflows are distinct from the live Mac/ChatGPT acceptance test.
+
+## v0.2 additions
+
+- Actual MCP discovery, compact excerpt/log tail, file preview → copy → rename → trash → restore; all mutations verified by reading real disposable files.
+- Real Git fixture status/staged/working diff; hooks/filters/config and protected file attacks are tested.
+- Real local HTTP owner dashboard with authentication, host/origin/CSRF and stale-policy checks.
+- Mocked official-client launch/health and bounded reconnect; actual Mac tunnel enrollment remains an owner verification step.
+- Optional real FFmpeg video fixture tests verify metadata, JPEGs returned as MCP image content, audio and approximate scene analysis. They skip explicitly if compatible FFmpeg is unavailable; install current FFmpeg with `fd:` support for full media tests. Offline Whisper CLI wrapper uses a synthetic transcription fixture, not an installed model.
+- Missing workspace isolation, revocation and text excerpt pagination regressions.

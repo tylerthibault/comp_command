@@ -14,7 +14,7 @@ import uuid
 MAX_FILE = 512 * 1024
 MAX_CHUNK = 256 * 1024
 MAX_SCAN = 10000
-TASK_ENV_KEYS = {"PATH","FFMPEG_PATH","FFPROBE_PATH","REELFORGE_DESKTOP_EXECUTABLE","NODE_ENV","CI","LANG","LC_ALL","npm_config_cache"}
+TASK_ENV_KEYS = {"PATH","FFMPEG_PATH","FFPROBE_PATH","REELFORGE_DESKTOP_EXECUTABLE","NODE_ENV","CI","LANG","LC_ALL","npm_config_cache","JAVA_HOME","GOPATH","GOROOT","VIRTUAL_ENV","PYTHONUTF8","PYTHONUNBUFFERED","CMAKE_BUILD_TYPE","DOTNET_ROOT"}
 NAME = re.compile(r"[a-zA-Z][a-zA-Z0-9_-]{0,63}\Z")
 BLOCKED = {"node_modules", "__pycache__", "vendor", "dist", "build", "desktop-build",
            "credentials", "secrets", "id_rsa", "id_ed25519", "keychain", "keychains"}
@@ -90,16 +90,29 @@ class Bridge:
                     isinstance(w.get("writable",False),bool), "Invalid workspace configuration.")
             p=Path(w["root"]).expanduser()
             require(p.is_absolute(),"Workspace root must be absolute.")
+            # Config roots were canonicalized by the owner at registration. An unavailable
+            # or ejected project must not disable all the other independent projects.
+            # Never follow a replacement symlink to a different root.
             try:
-                p=p.resolve(strict=True); s=p.stat()
-            except OSError as e:
-                raise BridgeError("A configured workspace is unavailable.") from e
-            require(stat.S_ISDIR(s.st_mode) and s.st_uid==os.getuid() and not within(home,p) and not within(self.config.parent,p)
+                resolved=p.resolve(strict=False)
+                if resolved!=p: s=None
+                else:
+                    try: s=p.stat()
+                    except OSError: s=None
+            except (OSError,RuntimeError):
+                s=None
+            require((s is None or (stat.S_ISDIR(s.st_mode) and s.st_uid==os.getuid())) and
+                    not within(home,p) and not within(self.config.parent,p)
                     and not within(p,self.config.parent) and not within(Path(__file__).resolve().parent,p) and p!=Path("/"),
                     "Choose a specific project directory, never home, system root, or config/state.")
             require(not any(within(p,q) or within(q,p) for q,_ in self.roots.values()),
                     "Workspace roots must not overlap.")
-            self.roots[n]=(p,(s.st_dev,s.st_ino))
+            self.roots[n]=(p,(s.st_dev,s.st_ino) if s is not None else None)
+            if "media" in w:
+                media=w["media"]
+                require(isinstance(media,dict) and set(media) in ({"ffmpeg","ffprobe"},{"ffmpeg","ffprobe","whisper_cli","whisper_model"}) and
+                        all(isinstance(v,str) and os.path.isabs(v) and 0<len(v)<=2048 and "\x00" not in v for v in media.values()),
+                        "Media needs fixed absolute FFmpeg/FFprobe paths and an optional local Whisper executable/model pair.")
             ts=w.get("tasks",{})
             require(isinstance(ts,dict) and len(ts)<=32,"Invalid task list.")
             for tn,t in ts.items():
@@ -113,13 +126,16 @@ class Bridge:
                         len(v)<=4096 and "\x00" not in v for k,v in env.items()),
                         "Task env permits only approved build-variable names and bounded values.")
         self.state=private_dir(self.config.parent/"state")
-    def workspace(self,n,write=False):
+    def workspace(self,n,write=False,allow_unavailable=False):
         require(isinstance(n,str) and n in self.roots,"Unknown or disabled workspace.")
         w=self.data["workspaces"][n]
+        require(self.roots[n][1] is not None or (allow_unavailable and not write),"Workspace unavailable; reconnect its local storage or revoke it locally.")
         require(not write or w.get("writable",False),"Workspace is read-only.")
         return self.roots[n][0],w
     def workspaces(self):
-        return [{"name":n,"writable":w.get("writable",False),"tasks":sorted(w.get("tasks",{}))}
+        return [{"name":n,"writable":w.get("writable",False),"tasks":sorted(w.get("tasks",{})),
+                 **({"media":{"configured":True,"transcription_configured":"whisper_cli" in w["media"]}} if "media" in w else {}),
+                 **({"available":False} if self.roots[n][1] is None else {})}
                 for n,w in sorted(self.data["workspaces"].items())]
     @contextlib.contextmanager
     def directory(self,n,path="",write=False):
@@ -189,6 +205,25 @@ class Bridge:
             except UnicodeDecodeError as e: raise BridgeError("Not a UTF-8 text file. Use read_chunk.") from e
             require("\x00" not in text,"Not a text file. Use read_chunk.")
             return {"path":path,"text":text,"sha256":sha(data),"bytes":len(data)}
+    def read_excerpt(self,n,path,start_line=1,line_count=80):
+        """Return a small line-numbered slice and the full-file hash for safe edits."""
+        require(type(start_line) is int and start_line>=1 and type(line_count) is int and
+                1<=line_count<=200,"Invalid line range (1–200 lines).")
+        full=self.read_text(n,path)
+        rows=full["text"].splitlines(keepends=True)
+        require(start_line<=len(rows)+1,"Start line is past the file.")
+        result=[]; count=0; long_line=False
+        for line in rows[start_line-1:start_line-1+line_count]:
+            size=len(line.encode("utf-8"))
+            if count+size>16384:
+                long_line=size>16384 and not result
+                break
+            result.append(line); count+=size
+        end=start_line-1+len(result)
+        return {"path":path,"sha256":full["sha256"],"bytes":full["bytes"],"start_line":start_line,
+                "end_line":end,"total_lines":len(rows),"text":"".join(result),
+                "next_line":end+1 if end<len(rows) and result else None,
+                "truncated_long_line":long_line}
     def read_chunk(self,n,path,offset=0,length=MAX_CHUNK):
         require(type(offset) is int and offset>=0 and type(length) is int and 1<=length<=MAX_CHUNK,"Invalid chunk bounds.")
         with self.file(n,path) as (fd,s):

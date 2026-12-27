@@ -138,6 +138,22 @@ class Jobs:
             data=b""; end=offset; size=0
         return {"id":job,"text":data.decode("utf-8","replace"),"next_offset":end,
                 "more_available":end<size,"output_truncated":j["output_truncated"],"status":j["status"]}
+    def summary(self,job,tail_bytes=4096):
+        """Compact actual result, rather than rereading complete logs across the tunnel."""
+        require(type(tail_bytes) is int and 0<=tail_bytes<=16384,"Invalid tail size (0–16384 bytes).")
+        j=self._get(job); state=self.status(job)
+        path=self.dir/(job+".log")
+        try:
+            with path.open("rb") as f:
+                size=os.fstat(f.fileno()).st_size
+                f.seek(max(0,size-tail_bytes)); data=f.read(tail_bytes)
+        except FileNotFoundError:
+            size=0; data=b""
+        return {"id":job,"workspace":state["workspace"],"task":state["task"],
+                "status":state["status"],"exit_code":state["exit_code"],
+                "log_bytes":size,"tail":data.decode("utf-8","replace"),
+                "earlier_output_available":size>tail_bytes,"output_truncated":state["output_truncated"],
+                **({"warning":state["warning"]} if "warning" in state else {})}
     def cancel(self,job,local=False):
         with self.bridge.mutation():
             j=self._get(job); self._visible(j,local)

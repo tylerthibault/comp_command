@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "compcommand"
-version = "0.1.0"
+version = "0.2.0"
 description = "Owner-scoped local development bridge over MCP"
 requires-python = ">=3.11"
 dependencies = ["mcp==1.29.0"]

@@ -1,6 +1,6 @@
 # Threat model and operating rules
 
-CompCommand is a **private development connector** for one consenting computer owner. It is not a security isolation boundary for untrusted code. Never expose stdio via a public unauthenticated network wrapper. The MCP host is trusted to authenticate and authorize the caller. With Secure MCP Tunnel, restrict association to your own intended account/workspace, do not publish or share the plugin, and keep the runtime credential private. CompCommand has no public HTTP endpoint or custom remote relay.
+CompCommand is a **private development connector** for one consenting computer owner. It is not a security isolation boundary for untrusted code. Never expose stdio via a public unauthenticated network wrapper. The MCP host is trusted to authenticate and authorize the caller. With Secure MCP Tunnel, restrict association to your own intended account/workspace, do not publish or share the plugin, and keep the runtime credential private. CompCommand has no public HTTP endpoint or custom remote relay. The optional owner dashboard binds only to a fresh loopback port, authenticates with a freshly generated owner password, verifies request host/origin, and uses CSRF tokens, no external assets and no HTTP logs. Do not forward, tunnel or expose that dashboard. It is a local owner control surface, not a substitute for OS account isolation.
 
 ## Boundaries
 
@@ -20,4 +20,14 @@ Stop the client/tunnel and revoke its credential; remove associated workspaces o
 
 ## Not implemented
 
-Multi-tenant auth, public HTTP exposure, OS sandboxing of arbitrary code, graphical desktop control, remote shell, credential management, unrestricted file transfer, automated application installs or persistent startup services. These should not be treated as tested features.
+Multi-tenant auth, public HTTP exposure (the optional local dashboard is loopback-only), OS sandboxing of arbitrary code, graphical desktop control, remote shell, remote credential management, unrestricted file transfer, automated application installs or persistent startup services. These should not be treated as tested features.
+
+## Compact and Git inspection
+
+`read_text_excerpt` preserves a full-file optimistic hash while giving a bounded text slice. `job_summary` requests a short actual output tail. Both are still untrusted source/log content. The Git inspection tools use an isolated metadata snapshot, fixed read-only commands and a sanitized environment, and do not return repository configuration or remote URLs. Only ordinary standard checkouts with their own `.git` directory are supported. Hidden/protected paths and binary diffs are refused; bounded output can omit changes. No Git push, merge, checkout, pull or other write operation is provided by these tools; those are separately approved local tasks.
+
+## File operations and optional media
+
+- Copy, move and trash are regular-file-only operations within one writable workspace. No overwrite, cross-workspace transfer, recursive folder deletion or permanent delete. Source versions guard against stale edits; small files include content SHA-256, large files use metadata fingerprints. Trash metadata is private and scoped to workspace root identity. On the same filesystem trash payloads are in private state; a fallback hidden `.compcommand-trash` may exist in the project. Do not stage that hidden directory in Git. Restore before moving/revoking a workspace; keep recovery data private. External concurrent mutations are not fully serialized by the bridge.
+- Media is opt-in per workspace. The owner configures fixed absolute executables/model paths outside all authorized folders and private state. Media input uses a previously opened single-link regular file, forced native demuxer and fd-only protocol allowlist. No network/playlist fetching, arbitrary filter or CLI arguments, model downloads, credentials, or entire raw footage transfer. Modern local FFmpeg is required; extraction uses bounded times, dimensions and output. This is not an OS sandbox for malformed media codecs or an owner-installed executable. Use trusted software and only authorize known media.
+- Dashboard temporary Basic authentication protects against other local OS accounts despite loopback being accessible to other processes. Keep its generated password local and stop it when no longer needed. Same-account processes are not a security boundary. The tunnel key is retrieved locally by `connect`; do not share it or the dashboard password through MCP.

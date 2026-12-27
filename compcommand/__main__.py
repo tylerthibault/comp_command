@@ -4,9 +4,13 @@ import json
 import os
 from pathlib import Path
 import sys
-from .core import Bridge, BridgeError, default_config, private_dir, require
-from .jobs import Jobs, dump_atomic
+from .core import Bridge, BridgeError, MAX_FILE, default_config, private_dir, require
+from .jobs import Jobs, dump_atomic, ACTIVE, JOB_ID
 from . import __version__
+
+def save_config(path,data):
+    require(len(json.dumps(data).encode("utf-8"))<=MAX_FILE,"Configuration exceeds size limit.")
+    dump_atomic(path,data)
 
 def main():
     os.umask(0o077)
@@ -25,6 +29,28 @@ def main():
     sub.add_parser("doctor")
     sub.add_parser("serve",help="Start an MCP stdio server; no network port.")
     sub.add_parser("jobs")
+    dashboard=sub.add_parser("dashboard",help="Open the owner-only dashboard on a loopback address.")
+    dashboard.add_argument("--no-browser",action="store_true")
+    connection=sub.add_parser("connect",help="Start the configured official tunnel (local only).")
+    connection.add_argument("--client",type=Path,help="Absolute trusted tunnel-client executable path.")
+    connection.add_argument("--profile",default="compcommand")
+    connection.add_argument("--reconnect",type=int,default=3,help="Bounded retries after an established session exits (0–5).")
+    permit=sub.add_parser("workspace-permission",help="Change file access for an existing workspace locally.")
+    permit.add_argument("--workspace",required=True)
+    permit.add_argument("--mode",choices=("read-only","writable"),required=True)
+    remove=sub.add_parser("workspace-remove",help="Revoke workspace access; never delete project files.")
+    remove.add_argument("--workspace",required=True)
+    remove_task=sub.add_parser("task-remove",help="Revoke a named task; active jobs must be cancelled separately.")
+    remove_task.add_argument("--workspace",required=True)
+    remove_task.add_argument("--name",required=True)
+    media=sub.add_parser("media-configure",help="Locally enable optional media inspection for one project.")
+    media.add_argument("--workspace",required=True)
+    media.add_argument("--ffmpeg",type=Path,required=True)
+    media.add_argument("--ffprobe",type=Path,required=True)
+    media.add_argument("--whisper-cli",type=Path)
+    media.add_argument("--whisper-model",type=Path)
+    media_off=sub.add_parser("media-disable",help="Revoke local media tools for a project.")
+    media_off.add_argument("--workspace",required=True)
     add=sub.add_parser("task-add",help="Locally configure a fixed command. No remote command arguments.")
     add.add_argument("--workspace",required=True)
     add.add_argument("--name",required=True)
@@ -57,6 +83,52 @@ def main():
             b=Bridge(cfg)
             print(json.dumps({"created":str(cfg),"workspaces":b.workspaces()},indent=2)); return
         b=Bridge(cfg)
+        if args.command=="dashboard":
+            from .dashboard import serve_dashboard
+            serve_dashboard(cfg,open_browser=not args.no_browser); return
+        if args.command=="connect":
+            from .connection import connect
+            sys.exit(connect(args.client,args.profile,args.reconnect))
+        if args.command in {"workspace-permission","workspace-remove","task-remove"}:
+            with b.mutation():
+                b=Bridge(cfg)
+                _,workspace=b.workspace(args.workspace,allow_unavailable=True)
+                if args.command in {"workspace-remove","task-remove"}:
+                    jobs=Jobs(b)
+                    for file in jobs.dir.glob("*.json"):
+                        if not JOB_ID.fullmatch(file.stem): continue
+                        job=jobs._get(file.stem)
+                        require(not (job["workspace"]==args.workspace and job["status"] in ACTIVE and
+                                     (args.command=="workspace-remove" or job["task"]==args.name)),
+                                "Cancel or finish active jobs before removing authorization.")
+                if args.command=="workspace-permission":
+                    workspace["writable"]=args.mode=="writable"
+                elif args.command=="workspace-remove":
+                    del b.data["workspaces"][args.workspace]
+                else:
+                    require(args.name in workspace.get("tasks",{}),"Unknown task.")
+                    del workspace["tasks"][args.name]
+                save_config(cfg,b.data)
+            print(json.dumps({"workspaces":Bridge(cfg).workspaces()},indent=2)); return
+        if args.command in {"media-configure","media-disable"}:
+            with b.mutation():
+                b=Bridge(cfg); _,workspace=b.workspace(args.workspace,allow_unavailable=True)
+                if args.command=="media-disable":
+                    workspace.pop("media",None)
+                else:
+                    require(bool(args.whisper_cli)==bool(args.whisper_model),"Whisper executable and model are an optional pair.")
+                    from .media import _owner_path
+                    media={}
+                    for name,path in (("ffmpeg",args.ffmpeg),("ffprobe",args.ffprobe),("whisper_cli",args.whisper_cli),("whisper_model",args.whisper_model)):
+                        if path is None: continue
+                        path=path.expanduser()
+                        require(len(str(path))<=2048,"Media path is too long.")
+                        _owner_path(b,str(path),name,name!="whisper_model")
+                        require(name!="whisper_cli" or path.name=="whisper-cli","Select the local whisper.cpp whisper-cli executable.")
+                        media[name]=str(path)
+                    workspace["media"]=media
+                save_config(cfg,b.data)
+            print(json.dumps({"workspaces":Bridge(cfg).workspaces()},indent=2)); return
         if args.command=="workspace-add":
             from .core import NAME,within
             root=args.root.expanduser().resolve(strict=True)
@@ -70,7 +142,7 @@ def main():
                         not any(within(root,p) or within(p,root) for p,_ in b.roots.values()),
                         "Workspace name already exists, overlaps an existing root, or limit reached.")
                 b.data["workspaces"][args.workspace]={"root":str(root),"writable":args.writable,"tasks":{}}
-                dump_atomic(cfg,b.data)
+                save_config(cfg,b.data)
             print(json.dumps({"workspaces":Bridge(cfg).workspaces()},indent=2)); return
         if args.command=="task-add":
             from .core import NAME,TASK_ENV_KEYS
@@ -92,7 +164,7 @@ def main():
                 require(args.name not in tasks or args.replace,"Task already exists; use --replace explicitly.")
                 require(len(tasks)<32 or args.name in tasks,"Workspace already has 32 tasks.")
                 tasks[args.name]={"argv":command,"timeout_sec":args.timeout,"auto_approve":args.auto_approve,"env":env}
-                dump_atomic(cfg,b.data)
+                save_config(cfg,b.data)
             Bridge(cfg)
             print(json.dumps({"workspace":args.workspace,"task":args.name,"argv":command,
                               "auto_approve":args.auto_approve,"env_names":sorted(env)},indent=2)); return

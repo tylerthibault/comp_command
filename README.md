@@ -1,23 +1,26 @@
 # CompCommand
 
-A Mac-first, self-hosted development bridge for working on projects such as ReelForge from an MCP-capable assistant. Python 3.11+ · local files and processes · official MCP SDK · no CompCommand subscription, public listener, or custom relay service.
+A Mac-first, local-first development bridge for working on any approved project from an MCP-capable assistant. Python 3.11+ · local files and processes · official MCP SDK · no CompCommand subscription, public listener, or custom relay service.
 
-**Version 0.1.0** is a focused developer workflow, not an unrestricted remote desktop or arbitrary shell. It does not copy Desktop Commander code, connect to that service, or alter its limits. The owner selects the folders and the exact build/test commands. A private connection to ChatGPT is a separate enrollment step; local Codex can use the server directly. No computer is enrolled merely by installing this.
+**Version 0.2.0** is a focused developer workflow, not an unrestricted remote desktop or arbitrary shell. It does not copy Desktop Commander code, connect to that service, or alter its limits. The owner selects the folders and the exact build/test commands. A private connection to ChatGPT is a separate enrollment step; local Codex can use the server directly. No computer is enrolled merely by installing this.
 
 ## What works
 
 | Capability | Tools |
 |---|---|
 | Discover approved workspaces | `list_workspaces` |
-| Browse project files | `list_files` (paginated) |
-| Inspect source | `read_text`, `search_text` |
+| Browse project files | `list_files` (paginated), `bridge_health` |
+| Inspect source | `read_text`, `read_text_excerpt`, `search_text` |
+| Inspect Git | `git_status`, `git_diff` (bounded, read-only) |
 | Download small binary chunks | `read_chunk` |
 | Create or update text files safely | `write_text`, `patch_text` (expected SHA-256, no blind overwrite) |
 | Create a folder | `create_directory` |
+| Rename, move, copy, recoverably trash/restore | `file_info`, `preview_file_ops`, `move_file`, `copy_file`, `trash_file`, `list_trash`, `restore_file` |
+| Inspect local video/audio (opt-in) | `probe_media`, `sample_frames`, `audio_activity`, `scene_changes`, `transcribe_media` |
 | Request a build or test | `request_task` (fixed local task, approval by default) |
-| Monitor background work | `list_jobs`, `job_status`, `job_output`, `cancel_job` |
+| Monitor background work | `list_jobs`, `job_status`, `job_summary`, `job_output`, `cancel_job` |
 
-There is no remote shell, OS-wide browsing, remote permission editing, file deletion, credential collection, SSH key access, or screen control. File edits are disabled until the owner explicitly enables them per workspace. Locally approved task execution is a separate permission: a task can write files even when file tools are read-only. Local tasks are **not** an OS sandbox: build/test code runs as the account that runs CompCommand. See [security notes](docs/SECURITY.md) before enabling unattended tasks.
+There is no remote shell, OS-wide browsing, remote permission editing, permanent remote file deletion, credential collection, SSH key access, or screen control. File edits are disabled until the owner explicitly enables them per workspace. Locally approved task execution is a separate permission: a task can write files even when file tools are read-only. Local tasks are **not** an OS sandbox: build/test code runs as the account that runs CompCommand. See [security notes](docs/SECURITY.md) before enabling unattended tasks.
 
 ## 1. Install on the Mac
 
@@ -34,6 +37,47 @@ CC="$HOME/.local/share/compcommand/current/bin/compcommand"
 ```
 
 The installer uses a dedicated Python venv, installs the pinned MCP SDK, runs tests before switching the active version, and does not request admin access or start a service. Requires Python 3.11+ and access to Python packages. Rerun the installer after reviewing a future update. The previous version stays in its own runtime directory for rollback; existing configuration and job records are untouched.
+
+## Owner dashboard and daily connection
+
+After upgrading, open a separate Terminal tab and run:
+
+```bash
+CC="$HOME/.local/share/compcommand/current/bin/compcommand"
+"$CC" dashboard
+```
+
+The dashboard opens a private web page on your Mac (loopback-only, random local port). Enter the username `owner` and the generated dashboard password printed in the launching Terminal. This is a temporary local credential, separate from the OpenAI runtime key. Register any specific repository, set read-only/writable access, define exact build/test tasks, inspect and approve pending jobs, cancel work, or revoke project access. Revocation does not delete project files. A task command can run project code with your local account privileges; keep approval enabled unless you deliberately trust that exact task. Each project has independently configured tasks. Independent projects can run jobs concurrently; jobs for the same project are serialized. Use `job_summary` for small status and tail reports before asking for full logs.
+
+Once you already have an enrolled tunnel and existing `compcommand` profile:
+
+```bash
+"$CC" connect
+```
+
+The launcher checks the tunnel with the official client's doctor, uses existing runtime credentials in the local environment or macOS Keychain (`CompCommand Runtime`), otherwise prompts privately. It retries a long-running session's unexpected nonzero exit up to three times with backoff, and stops on Ctrl+C, a failed health check, or a rapid startup/auth failure. It does **not** provision credentials, enroll a tunnel, change the plugin, or install a login/background service automatically. Use `--reconnect 0` for no retries. Your existing `dcr` alias can keep working or you can point it to `"$HOME/.local/share/compcommand/current/bin/compcommand" connect`.
+
+The owner may save the existing restricted tunnel runtime key once in macOS Keychain with this prompt (do not enter it in chat):
+
+```bash
+/usr/bin/security add-generic-password -U -a "$USER" -s "CompCommand Runtime" -w
+```
+
+## File cleanup and optional local video review
+
+- Use `file_info` or `preview_file_ops` (up to 50 explicit files) before file changes. Copy and move/rename never overwrite an existing file and require the source's current version. Trash is a reversible removal of one file at a time; use `list_trash` and `restore_file` to recover. No permanent remote erase or recursive folder removal. Copies are capped at 512 MiB. Moves and trash require one filesystem; large media is never uploaded just to rename it.
+- Trash payloads normally remain in private CompCommand state. On a different filesystem the implementation can use a protected hidden project trash; review Git staging and do not commit `.compcommand-trash`. Restore before changing or removing the corresponding workspace authorization. See the security notes for limits.
+- Optional media is **disabled by default** per project. Use the dashboard to authorize installed FFmpeg/FFprobe binaries outside authorized project directories, or locally:
+
+```bash
+"$CC" media-configure --workspace reelforge \
+  --ffmpeg /opt/homebrew/opt/ffmpeg-full/bin/ffmpeg \
+  --ffprobe /opt/homebrew/opt/ffmpeg-full/bin/ffprobe
+```
+
+Use your actual installed absolute paths and a current FFmpeg supporting the seekable `fd:` input protocol. For local speech-to-text, also specify `--whisper-cli /absolute/path/to/whisper-cli --whisper-model /absolute/path/to/local-model.bin`. Both must already be installed, outside all authorized workspaces; no models are downloaded and no paid transcription API is called. Revoke with the dashboard or `media-disable --workspace NAME`.
+
+Media inspection returns compact metadata, up to six timestamped JPEG samples (actual image content, with approximate requested times), quiet spans and audio levels, approximate scene changes, and optional timestamped local whisper.cpp transcription for segments up to 120 seconds. It is not full video playback or a streaming service. Larger videos can be inspected in repeated windows. Whisper output may be inaccurate and must be checked before making editing decisions. FFmpeg was exercised with real synthetic footage; the Whisper adapter was tested with a fake CLI rather than a downloaded model.
 
 ## 2. Start with a disposable workspace
 
@@ -119,10 +163,10 @@ Tests use disposable directories and a real MCP SDK client communicating with th
 
 ### Stop or revoke
 
-Disconnect the MCP client/tunnel to stop incoming work. Remove the custom plugin or revoke the tunnel's runtime credential/association through its owner controls. Locally edit the config to remove a workspace or turn it read-only; permission changes are reloaded on each call. Stop/cancel running jobs separately; disconnecting is not cancellation. No service is installed by default.
+Disconnect the MCP client/tunnel to stop incoming work. Remove the custom plugin or revoke the tunnel's runtime credential/association through its owner controls. Use the local dashboard or CLI `workspace-permission --workspace NAME --mode read-only`, `workspace-remove --workspace NAME` or `task-remove --workspace NAME --name TASK`; permissions are reloaded on each call. Stop/cancel running jobs separately; disconnecting is not cancellation. No service is installed by default.
 
 ## Status and roadmap
 
 - v0.1: scoped development filesystem, exact-text patch, locally authorized named jobs, audit metadata, MCP stdio.
-- Next: live Mac smoke and private plugin enrollment; optional native owner UI/launch agent **only with explicit permission**; then richer transfers and review workflow if needed.
-- Windows is not supported by v0.1 (POSIX file descriptors and process groups). macOS/Linux are the intended platforms.
+- v0.2: owner dashboard, more compact code/job results, read-only Git inspection, optional local tunnel launcher and project-scoped file and media workflows. Existing v1 config is preserved. No automatic startup agent, AI API billing, or unrestricted command execution.
+- Windows is not supported by v0.2 (POSIX file descriptors and process groups). macOS/Linux are the intended platforms.
