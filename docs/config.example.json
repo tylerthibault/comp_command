@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "workspaces": {
+    "reelforge": {
+      "root": "/Users/YOUR_NAME/Developer/ReelForge",
+      "writable": false,
+      "tasks": {
+        "test": {
+          "argv": ["/opt/homebrew/bin/npm", "test"],
+          "timeout_sec": 900,
+          "auto_approve": false
+        },
+        "build": {
+          "argv": ["/opt/homebrew/bin/npm", "run", "build"],
+          "timeout_sec": 900,
+          "auto_approve": false
+        }
+      }
+    }
+  }
+}
