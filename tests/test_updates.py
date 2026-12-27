@@ -127,12 +127,16 @@ class UpdateHTTPTests(unittest.TestCase):
     post = test_dashboard.DashboardTests.post
     # Reuse the real HTTP setup without rerunning inherited dashboard cases.
     def test_restart_only_after_install(self):
-        restart = Mock()
+        # The restart callback runs after the response is sent, on the server thread.
+        import threading
+        finished = threading.Event()
+        restart = Mock(side_effect=finished.set)
         self.server.updates.restart = restart
         self.assertEqual(self.post("update_restart")[0],400)
         self.server.updates.state="installed"
         self.assertEqual(self.post("update_restart",csrf="bad")[0],403)
         self.assertEqual(self.post("update_restart")[0],200)
+        self.assertTrue(finished.wait(2), "Restart callback did not run.")
         restart.assert_called_once()
 
     def test_project_update_uses_existing_task(self):

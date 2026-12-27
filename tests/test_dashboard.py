@@ -49,7 +49,7 @@ class DashboardTests(unittest.TestCase):
         finally: conn.close()
 
     def post(self, action, *, csrf=None, headers=None, authenticate=True, **data):
-        if action in {"workspace_policy", "register_task", "remove_task", "configure_media", "remove_media"} and "revision" not in data:
+        if action in {"workspace_policy", "register_task", "edit_task", "remove_task", "configure_media", "remove_media"} and "revision" not in data:
             data["revision"] = _workspace_revision(Bridge(self.cfg),data["workspace"])
         form=urlencode({"action":action,"csrf":self.server.csrf if csrf is None else csrf,**data})
         hdr={"Content-Type":"application/x-www-form-urlencoded","Origin":self.server.url.rstrip("/")}
@@ -187,6 +187,48 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.post("register_task",**bad)[0],400)
         self.assertEqual(self.post("remove_task",workspace="demo",name="build")[0],303)
         self.assertNotIn("build",Bridge(self.cfg).workspace("demo")[1]["tasks"])
+
+    def test_edit_existing_task_approval_and_command(self):
+        self.body["workspaces"]["demo"]["tasks"]["test"]["env"]={"CI":"true"}
+        self.save()
+        original=Bridge(self.cfg).workspace("demo")[1]["tasks"]["test"]
+        path="/task?workspace=demo&name=test"
+        self.assertEqual(self.request(path=path,authenticate=False)[0],401)
+        result=self.request(path=path)
+        self.assertEqual(result[0],200)
+        self.assertIn("Edit task: test",result[1])
+        self.assertIn("&lt;script&gt;dashboard test&lt;/script&gt;",result[1])
+        self.assertIn("&quot;CI&quot;: &quot;true&quot;",result[1])
+        self.assertIn("Save task changes",result[1])
+        fields=dict(workspace="demo",name="test",argv=json.dumps(original["argv"]),
+                    env=json.dumps(original["env"]),timeout="10")
+        self.assertEqual(self.post("edit_task",authenticate=False,**fields)[0],401)
+        self.assertEqual(self.post("edit_task",csrf="bad",**fields)[0],403)
+        self.assertEqual(self.post("edit_task",headers={"Origin":"https://example.test"},**fields)[0],403)
+        self.assertEqual(self.post("edit_task",**dict(fields,name="missing"))[0],400)
+        self.assertEqual(self.post("edit_task",**dict(fields,argv='["git","status"]'))[0],400)
+        self.assertEqual(self.post("edit_task",**dict(fields,env='{"API_KEY":"no"}'))[0],400)
+        self.assertEqual(Bridge(self.cfg).workspace("demo")[1]["tasks"],{"test":original})
+        pending=Jobs(Bridge(self.cfg)).request("demo","test")
+        self.assertEqual(self.post("edit_task",auto_approve="yes",**fields)[0],400)
+        self.assertEqual(Jobs(Bridge(self.cfg)).status(pending["id"])["status"],"pending_approval")
+        Jobs(Bridge(self.cfg)).cancel(pending["id"],local=True)
+        stale=_workspace_revision(Bridge(self.cfg),"demo")
+        self.assertEqual(self.post("edit_task",auto_approve="yes",**fields)[0],303)
+        updated=Bridge(self.cfg).workspace("demo")[1]["tasks"]
+        self.assertEqual(updated,{"test":dict(original,auto_approve=True)})
+        self.assertIn("Auto-approved",self.request()[1])
+        self.assertIn('name="auto_approve" value="yes" checked', self.request(path=path)[1])
+        self.assertEqual(self.post("edit_task",revision=stale,**fields)[0],400)
+        new=Jobs(Bridge(self.cfg)).request("demo","test")
+        self.assertNotEqual(new["status"],"pending_approval")
+        self.assertEqual(self.wait(new["id"])["status"],"succeeded")
+        changed=dict(fields,argv=json.dumps([sys.executable,"-c","print('edited')"]),timeout="22")
+        self.assertEqual(self.post("edit_task",**changed)[0],303)
+        task=Bridge(self.cfg).workspace("demo")[1]["tasks"]["test"]
+        self.assertEqual(task,{"argv":json.loads(changed["argv"]),"env":{"CI":"true"},"timeout_sec":22,"auto_approve":False})
+        self.assertEqual(Jobs(Bridge(self.cfg)).request("demo","test")["status"],"pending_approval")
+        self.assertFalse(Bridge(self.cfg).workspace("demo")[1]["writable"])
 
     def test_wizard_review_atomic_setup_and_exact_named_task(self):
         import re

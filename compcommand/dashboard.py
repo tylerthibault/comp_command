@@ -106,7 +106,7 @@ def _workspace_policy(config, form):
     return "Workspace authorization updated. No project files were deleted."
 
 
-def _register_task(config, form):
+def _register_task(config, form, *, editing=False):
     workspace = _one(form, "workspace", "")
     name = _one(form, "name", "")
     require(NAME.fullmatch(name), "Invalid task name.")
@@ -128,11 +128,20 @@ def _register_task(config, form):
         _, w = b.workspace(workspace, allow_unavailable=True)
         _require_current(b, workspace, form)
         tasks = w.setdefault("tasks", {})
-        require(name not in tasks or _flag(form, "replace"), "Task exists; check Replace to change it explicitly.")
+        if editing:
+            require(name in tasks, "Unknown task. Refresh the dashboard.")
+            require(not _has_active_jobs(b, workspace, name),
+                    "Cancel or finish active jobs before editing this task.")
+        else:
+            require(name not in tasks or _flag(form, "replace"), "Task exists; check Replace to change it explicitly.")
         require(len(tasks) < 32 or name in tasks, "Workspace already has 32 tasks.")
         tasks[name] = {"argv": argv, "env": env, "timeout_sec": timeout, "auto_approve": _flag(form, "auto_approve")}
         _save_config(b)
-    return "Fixed owner task saved."
+    return "Existing task updated." if editing else "Fixed owner task saved."
+
+
+def _edit_task(config, form):
+    return _register_task(config, form, editing=True)
 
 
 def _remove_task(config, form):
@@ -194,6 +203,7 @@ def _remove_media(config, form):
 
 
 STYLE = '''
+.task-row{border:1px solid var(--line);border-radius:8px;padding:12px;margin:8px 0}.task-row details{margin-bottom:0}.task-approval{background:#14273a;border:1px solid var(--line);border-radius:8px;padding:12px;margin:8px 0}.task-approval h3{margin-bottom:10px}.task-approval p{margin-bottom:0}
 .wizard-progress{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:20px}.wizard-progress span{border-bottom:3px solid #35465a;padding:9px 4px;color:#9db0c5;font-size:13px}.wizard-progress span.active{border-color:#56d9de;color:#e2ffff;font-weight:700}.wizard-progress span.done{border-color:#528b77;color:#a9dfcb}.wizard h3{margin-top:16px}.wizard-choice{display:flex;align-items:start;gap:10px;padding:10px;border:1px solid #35465a;border-radius:8px;cursor:pointer}.wizard-choice span{display:grid;gap:3px}.wizard-choice small,.wizard-review-task small{color:#a6b6c8;font-weight:400}.wizard-folders{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:6px;max-height:270px;overflow:auto;border:1px solid #35465a;padding:10px;margin:12px 0}.wizard-folder{display:flex;justify-content:space-between;gap:10px;background:#163045;padding:9px;border-radius:6px}.wizard-review-task{padding:10px;border-bottom:1px solid #344557}
 
 :root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color-scheme:dark;--bg:#0b111b;--card:#111c2b;--line:#25364a;--muted:#94a7bd;--accent:#56d9de;--purple:#b79aff;--text:#e9f0f8}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top left,#14283b,var(--bg) 50%);color:var(--text);min-height:100vh}main{max-width:1100px;margin:auto;padding:30px 24px 60px}header{display:flex;align-items:center;justify-content:space-between;gap:16px}header h1{font-weight:750;font-size:31px;letter-spacing:-1px;margin:8px 0}.mark{color:var(--accent)}.brand{font-size:12px;letter-spacing:3px;font-weight:700;color:var(--purple)}p{line-height:1.5}.muted{color:var(--muted);font-size:13px}.tag{font-size:12px;color:var(--muted);padding:5px 9px;border:1px solid var(--line);border-radius:6px;white-space:nowrap}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;margin:15px 0;padding:20px;overflow:auto}.workspace{border-bottom:1px solid var(--line);padding:15px 0}.workspace:last-child{border:0}.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.stack{display:grid;gap:8px}.actions{display:flex;gap:7px;flex-wrap:wrap}.inline{display:inline}.good{color:#7de5a4}.warn{color:#ffcb78}h2{font-size:19px;margin-top:0}h3{font-size:16px;margin:0}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}button,.button{font:inherit;color:var(--text);background:#24354a;border:1px solid #415672;border-radius:7px;padding:8px 13px;cursor:pointer;text-decoration:none;display:inline-block}button:hover,.button:hover{background:#304760;text-decoration:none}.primary{background:#15686f;border-color:#3eabb0;font-weight:650}.danger{border-color:#8f4456;color:#ffb5c2}input:not([type=checkbox]),select,textarea{width:100%;padding:8px 10px;background:#0c1420;color:var(--text);border:1px solid var(--line);border-radius:6px;font:inherit}label{display:block;font-size:13px;font-weight:600}.field{display:grid;gap:5px}textarea,code,pre{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}textarea{min-height:66px;font-size:12px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}details{margin:13px 0}summary{cursor:pointer;color:var(--accent);font-weight:600}table{width:100%;border-collapse:collapse;font-size:13px;text-align:left}th{color:var(--muted);font-weight:600}td,th{padding:10px 8px;border-bottom:1px solid var(--line)}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#080e18;padding:12px;border-radius:6px;margin:7px 0;font-size:12px}code{overflow-wrap:anywhere;color:#d9c6ff}.flash{border:1px solid #367a70;background:#102b2a;padding:12px;border-radius:8px}.error{border-color:#9b4c5f;background:#321d27}footer{font-size:12px;color:var(--muted);margin-top:24px}.title{margin:0;color:var(--muted)}.job-status{font-weight:600}@media(max-width:650px){.grid{grid-template-columns:1fr}main{padding:16px}header{align-items:start;flex-direction:column}.card{padding:14px}.table{overflow:auto}}
@@ -224,11 +234,15 @@ def _task_panel(token, workspace, tasks, revision):
     html_parts = []
     for name, task in sorted(tasks.items()):
         auth = "Auto-approved" if task.get("auto_approve", False) else "Local approval"
-        html_parts.append(f'<details><summary>{esc(name)} · {esc(auth)}</summary>'
+        edit_url = esc(urlencode({"workspace":workspace, "name":name}))
+        html_parts.append(f'<div class="task-row"><div class="row"><div><strong>{esc(name)}</strong> '
+                          f'<span class="tag {"good" if task.get("auto_approve", False) else "warn"}">{esc(auth)}</span></div>'
+                          f'<a class="button" href="/task?{edit_url}" aria-label="Edit task {esc(name)}">Edit task</a></div>'
+                          '<details><summary>Command details</summary>'
                           f'<p class="muted">Exact argv · timeout {task.get("timeout_sec",300)} s</p>'
                           f'<pre>{esc(json.dumps(task["argv"], ensure_ascii=False, indent=2))}</pre>'
                           f'<p class="muted">Build variables: {esc(", ".join(sorted(task.get("env",{}))) or "none")}</p>'
-                          + _form(token, "remove_task", {"workspace":workspace,"name":name,"revision":revision}, _button("Revoke task", "danger")) + '</details>')
+                          + _form(token, "remove_task", {"workspace":workspace,"name":name,"revision":revision}, _button("Revoke task", "danger")) + '</details></div>')
     if not tasks: html_parts.append('<p class="muted">No approved tasks configured.</p>')
     form = ('<label class="field">Task name<input name="name" required maxlength="64" placeholder="test"></label>'
             '<label class="field">Exact arguments as JSON array<textarea name="argv" required placeholder=\'["/usr/bin/git","status","--short"]\'></textarea></label>'
@@ -241,6 +255,29 @@ def _task_panel(token, workspace, tasks, revision):
             + _button("Register fixed task", "primary"))
     html_parts.append('<details><summary>Register a task</summary>' + _form(token,"register_task",{"workspace":workspace,"revision":revision},form) + '</details>')
     return "".join(html_parts)
+
+
+def _task_edit_page(b, token, workspace, name):
+    _, policy = b.workspace(workspace, allow_unavailable=True)
+    require(name in policy.get("tasks", {}), "Unknown task.")
+    task = policy["tasks"][name]
+    checked = " checked" if task.get("auto_approve", False) else ""
+    body = (f'<section class="card"><div class="row"><h2>Edit task: {esc(name)}</h2>'
+            '<a class="button" href="/">Cancel</a></div>'
+            f'<p class="muted">Project: <strong>{esc(workspace)}</strong>. Edit the existing task without changing its name.</p>')
+    form = ('<label class="field">Exact arguments as JSON array'
+            f'<textarea name="argv" required>{esc(json.dumps(task["argv"], ensure_ascii=False, indent=2))}</textarea></label>'
+            '<label class="field">Timeout seconds'
+            f'<input name="timeout" type="number" min="1" max="3600" value="{task.get("timeout_sec",300)}" required></label>'
+            '<label class="field">Optional build variables as JSON object'
+            f'<textarea name="env">{esc(json.dumps(task.get("env",{}), ensure_ascii=False, indent=2))}</textarea></label>'
+            '<p class="muted">Use an absolute executable and fixed arguments. Never include credentials.</p>'
+            '<div class="task-approval"><h3>Approval mode</h3>'
+            f'<label><input type="checkbox" name="auto_approve" value="yes"{checked}> Allow this exact task to start without future approval</label>'
+            '<p class="muted">Only enable for tasks you trust. The command can run changed project code outside this project with your account privileges. Existing jobs must finish or be cancelled before changes can be saved.</p></div>'
+            + _button("Save task changes", "primary"))
+    return _page("Edit task", body + _form(token, "edit_task",
+                    {"workspace":workspace, "name":name, "revision":_workspace_revision(b, workspace)}, form) + '</section>')
 
 
 def _media_panel(token, workspace, media, revision):
@@ -505,6 +542,10 @@ class _DashboardHandler(BaseHTTPRequestHandler):
                 from .wizard import start
                 fields=parse_qs(parsed.query,keep_blank_values=True,max_num_fields=2)
                 self._respond(start(self.server,fields))
+            elif parsed.path=="/task":
+                fields=parse_qs(parsed.query,keep_blank_values=True,max_num_fields=2)
+                self._respond(_task_edit_page(Bridge(self.server.config),self.server.csrf,
+                                        _one(fields,"workspace",""),_one(fields,"name","")))
             elif parsed.path=="/job":
                 fields=parse_qs(parsed.query,keep_blank_values=True,max_num_fields=2)
                 jid=_one(fields,"id","")
@@ -575,9 +616,9 @@ class _DashboardHandler(BaseHTTPRequestHandler):
                     jobs.approve(jid)
                 else: jobs.cancel(jid,local=True)
                 location=f'/job?{urlencode({"id":jid})}'
-            elif action in {"register_workspace","workspace_policy","register_task","remove_task","configure_media","remove_media"}:
+            elif action in {"register_workspace","workspace_policy","register_task","edit_task","remove_task","configure_media","remove_media"}:
                 operations={"register_workspace":_register_workspace,"workspace_policy":_workspace_policy,
-                            "register_task":_register_task,"remove_task":_remove_task,
+                            "register_task":_register_task,"edit_task":_edit_task,"remove_task":_remove_task,
                             "configure_media":_configure_media,"remove_media":_remove_media}
                 operations[action](self.server.config,form)
                 location="/"

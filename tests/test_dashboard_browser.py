@@ -64,6 +64,22 @@ class DashboardBrowser(unittest.TestCase):
                         self.assertIn("browser-project",page.locator("main").inner_text())
                         self.assertTrue(Bridge(config).workspace("browser-project")[1]["writable"])
                         self.assertFalse(Bridge(config).workspace("browser-project")[1]["tasks"]["test"]["auto_approve"])
+                        page.get_by_role("link",name="Edit task test").click()
+                        self.assertEqual(json.loads(page.get_by_label("Exact arguments as JSON array").input_value()),
+                                         [sys.executable,"-c","print('browser task')"])
+                        page.get_by_label("Allow this exact task to start without future approval").check()
+                        page.get_by_role("button",name="Save task changes").click()
+                        self.assertEqual(len(Bridge(config).workspace("browser-project")[1]["tasks"]),1)
+                        self.assertTrue(Bridge(config).workspace("browser-project")[1]["tasks"]["test"]["auto_approve"])
+                        self.assertIn("Auto-approved",page.locator("main").inner_text())
+                        page.get_by_role("link",name="Edit task test").click()
+                        self.assertTrue(page.get_by_label("Allow this exact task to start without future approval").is_checked())
+                        page.get_by_label("Allow this exact task to start without future approval").uncheck()
+                        page.get_by_label("Timeout seconds").fill("45")
+                        page.get_by_role("button",name="Save task changes").click()
+                        task=Bridge(config).workspace("browser-project")[1]["tasks"]["test"]
+                        self.assertEqual(task["timeout_sec"],45)
+                        self.assertFalse(task["auto_approve"])
                         with page.expect_navigation() as navigation:
                             page.get_by_role("button",name="Make read-only").click()
                         self.assertEqual(navigation.value.status,200)
