@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,7 @@ class LocalDashboardSession(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         base = Path(self.temp.name).resolve()
+        self.base = base
         self.project = base/"project"; self.project.mkdir()
         private = base/"private"; private.mkdir(mode=0o700)
         self.config = private/"config.json"
@@ -142,12 +144,15 @@ class LocalDashboardSession(unittest.TestCase):
     def test_combined_cli_exit_and_interrupt(self):
         # A local synthetic executable mimics the official client's doctor
         # and run stages, never contacts a real service or uses real keys.
-        client=Path(self.temp.name)/"fake-client"
-        marker=Path(self.temp.name)/"started"
-        client.write_text("#!"+sys.executable+"\nimport os,sys,time\n"
-            "if sys.argv[1]=='doctor': sys.exit(0)\n"
-            f"open({str(marker)!r},'w').write(str(os.getpid()))\n"
-            "time.sleep(45)\n")
+        # Canonicalize Darwin's /var/folders temporary paths. A /bin/sh
+        # fixture also avoids depending on CI Python.framework launcher or
+        # dynamic-library environment variables that production strips.
+        client=self.base/"fake-client"
+        marker=self.base/"started"
+        client.write_text("#!/bin/sh\n"
+            'if [ "$1" = doctor ]; then exit 0; fi\n'
+            f'printf "%s" "$$" > {shlex.quote(str(marker))}\n'
+            "exec /bin/sleep 45\n")
         client.chmod(0o700)
         env={**os.environ,"CONTROL_PLANE_API_KEY":"fixture-not-a-secret"}
         args=[sys.executable,"-m","compcommand","--config",str(self.config),
@@ -157,7 +162,11 @@ class LocalDashboardSession(unittest.TestCase):
             end=time.monotonic()+12
             while not marker.exists() and process.poll() is None and time.monotonic()<end:
                 time.sleep(.05)
-            self.assertTrue(marker.exists(),"combined launcher never started its client")
+            if not marker.exists():
+                if process.poll() is None:
+                    process.terminate()
+                output,_=process.communicate(timeout=12)
+                self.fail(f"Combined launcher never started its client (exit={process.returncode}):\n{output}")
             child_pid=int(marker.read_text())
             self.assertNotEqual(process.poll(),0)
             process.send_signal(signal.SIGINT)
@@ -176,7 +185,7 @@ class LocalDashboardSession(unittest.TestCase):
                 process.terminate()
                 process.communicate(timeout=10)
         # Normal tunnel exit also closes the dashboard.
-        client.write_text("#!"+sys.executable+"\nimport sys\nsys.exit(0)\n")
+        client.write_text("#!/bin/sh\nexit 0\n")
         result=subprocess.run(args,env=env,capture_output=True,text=True,timeout=12)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         port=int(re.search(r"dashboard: http://127\.0\.0\.1:(\d+)/",result.stdout).group(1))
@@ -185,9 +194,9 @@ class LocalDashboardSession(unittest.TestCase):
         conn.close()
 
     def test_first_run_combined_creates_only_empty_private_config(self):
-        missing=Path(self.temp.name)/"new-owner"/"config.json"
-        client=Path(self.temp.name)/"fake-first-client"
-        client.write_text("#!"+sys.executable+"\nimport sys\nsys.exit(0)\n")
+        missing=self.base/"new-owner"/"config.json"
+        client=self.base/"fake-first-client"
+        client.write_text("#!/bin/sh\nexit 0\n")
         client.chmod(0o700)
         env={**os.environ,"CONTROL_PLANE_API_KEY":"fixture-not-a-secret"}
         result=subprocess.run([sys.executable,"-m","compcommand","--config",str(missing),
@@ -197,6 +206,16 @@ class LocalDashboardSession(unittest.TestCase):
         self.assertEqual(json.loads(missing.read_text()),{"version":1,"workspaces":{}})
         self.assertEqual(missing.stat().st_mode&0o777,0o600)
         self.assertEqual(missing.parent.stat().st_mode&0o777,0o700)
+        # Preserve the safety boundary: a first-run config must not be
+        # created through a symlinked private directory.
+        actual=self.base/"other-owner"; actual.mkdir(mode=0o700)
+        alias=self.base/"alias-owner"; alias.symlink_to(actual,target_is_directory=True)
+        refused=subprocess.run([sys.executable,"-m","compcommand","--config",str(alias/"config.json"),
+              "start","--no-browser","--client",str(client)],env=env,
+              capture_output=True,text=True,timeout=12)
+        self.assertEqual(refused.returncode,1,refused.stdout+refused.stderr)
+        self.assertIn("non-symlinked config directory",refused.stderr)
+        self.assertFalse((actual/"config.json").exists())
         before=self.config.read_bytes()
         result=subprocess.run([sys.executable,"-m","compcommand","--config",str(self.config),
               "start","--no-browser","--client",str(client)],env=env,
