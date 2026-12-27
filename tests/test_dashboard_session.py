@@ -141,6 +141,23 @@ class LocalDashboardSession(unittest.TestCase):
                 self.assertIn("demo",page.locator("main").inner_text())
             finally: browser.close()
 
+    def test_owner_dashboard_bind_never_requires_reverse_dns(self):
+        with patch("socket.getfqdn",side_effect=AssertionError("Unexpected reverse DNS")):
+            with create_dashboard(self.config) as dashboard:
+                self.assertEqual(dashboard.server_name,"127.0.0.1")
+                self.assertGreater(dashboard.server_port,0)
+                self.assertEqual(dashboard.url,f"http://127.0.0.1:{dashboard.server_port}/")
+
+    @staticmethod
+    def cli_args(config, client, *extra):
+        # run_module executes the same package __main__ as -m. The watchdog
+        # gives native CI a Python stack if startup ever hangs before output.
+        diagnostic = ("import faulthandler,runpy;"
+                      "faulthandler.dump_traceback_later(8);"
+                      "runpy.run_module('compcommand',run_name='__main__',alter_sys=True)")
+        return [sys.executable,"-c",diagnostic,"--config",str(config),
+                "start","--no-browser","--client",str(client),*extra]
+
     def test_combined_cli_exit_and_interrupt(self):
         # A local synthetic executable mimics the official client's doctor
         # and run stages, never contacts a real service or uses real keys.
@@ -155,8 +172,7 @@ class LocalDashboardSession(unittest.TestCase):
             "exec /bin/sleep 45\n")
         client.chmod(0o700)
         env={**os.environ,"CONTROL_PLANE_API_KEY":"fixture-not-a-secret"}
-        args=[sys.executable,"-m","compcommand","--config",str(self.config),
-              "start","--no-browser","--client",str(client),"--reconnect","0"]
+        args=self.cli_args(self.config,client,"--reconnect","0")
         process=subprocess.Popen(args,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
         try:
             end=time.monotonic()+12
@@ -199,8 +215,7 @@ class LocalDashboardSession(unittest.TestCase):
         client.write_text("#!/bin/sh\nexit 0\n")
         client.chmod(0o700)
         env={**os.environ,"CONTROL_PLANE_API_KEY":"fixture-not-a-secret"}
-        result=subprocess.run([sys.executable,"-m","compcommand","--config",str(missing),
-              "start","--no-browser","--client",str(client)],env=env,
+        result=subprocess.run(self.cli_args(missing,client),env=env,
               capture_output=True,text=True,timeout=12)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertEqual(json.loads(missing.read_text()),{"version":1,"workspaces":{}})
@@ -210,15 +225,13 @@ class LocalDashboardSession(unittest.TestCase):
         # created through a symlinked private directory.
         actual=self.base/"other-owner"; actual.mkdir(mode=0o700)
         alias=self.base/"alias-owner"; alias.symlink_to(actual,target_is_directory=True)
-        refused=subprocess.run([sys.executable,"-m","compcommand","--config",str(alias/"config.json"),
-              "start","--no-browser","--client",str(client)],env=env,
+        refused=subprocess.run(self.cli_args(alias/"config.json",client),env=env,
               capture_output=True,text=True,timeout=12)
         self.assertEqual(refused.returncode,1,refused.stdout+refused.stderr)
         self.assertIn("non-symlinked config directory",refused.stderr)
         self.assertFalse((actual/"config.json").exists())
         before=self.config.read_bytes()
-        result=subprocess.run([sys.executable,"-m","compcommand","--config",str(self.config),
-              "start","--no-browser","--client",str(client)],env=env,
+        result=subprocess.run(self.cli_args(self.config,client),env=env,
               capture_output=True,text=True,timeout=12)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertEqual(self.config.read_bytes(),before)

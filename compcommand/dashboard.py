@@ -4,6 +4,7 @@ import binascii
 import html
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 import json
 import os
 from pathlib import Path
@@ -350,6 +351,14 @@ class _DashboardServer(ThreadingHTTPServer):
         self.authority=f"127.0.0.1:{self.server_port}"
         self.url=f"http://{self.authority}/"
         self.browser_session=DashboardSession(self.server_port)
+
+    def server_bind(self):
+        # HTTPServer.server_bind normally performs socket.getfqdn(host).
+        # The owner dashboard is strictly IPv4 loopback and needs no reverse
+        # DNS; hostname discovery may block on a Mac/offline resolver before
+        # the combined launcher can even display its local session.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def server_close(self):
         if hasattr(self,"browser_session"):
