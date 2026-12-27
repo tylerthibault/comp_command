@@ -14,6 +14,7 @@ import uuid
 MAX_FILE = 512 * 1024
 MAX_CHUNK = 256 * 1024
 MAX_SCAN = 10000
+TASK_ENV_KEYS = {"PATH","FFMPEG_PATH","FFPROBE_PATH","REELFORGE_DESKTOP_EXECUTABLE","NODE_ENV","CI","LANG","LC_ALL","npm_config_cache"}
 NAME = re.compile(r"[a-zA-Z][a-zA-Z0-9_-]{0,63}\Z")
 BLOCKED = {"node_modules", "__pycache__", "vendor", "dist", "build", "desktop-build",
            "credentials", "secrets", "id_rsa", "id_ed25519", "keychain", "keychains"}
@@ -107,6 +108,10 @@ class Bridge:
                         os.path.isabs(t["argv"][0]) and type(t.get("timeout_sec",300)) is int and
                         1<=t.get("timeout_sec",300)<=3600 and isinstance(t.get("auto_approve",False),bool),
                         "Tasks require an absolute executable, fixed argument list, and bounded timeout.")
+                env=t.get("env",{})
+                require(isinstance(env,dict) and all(k in TASK_ENV_KEYS and isinstance(v,str) and
+                        len(v)<=4096 and "\x00" not in v for k,v in env.items()),
+                        "Task env permits only approved build-variable names and bounded values.")
         self.state=private_dir(self.config.parent/"state")
     def workspace(self,n,write=False):
         require(isinstance(n,str) and n in self.roots,"Unknown or disabled workspace.")

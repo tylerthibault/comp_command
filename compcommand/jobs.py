@@ -59,15 +59,20 @@ class Jobs:
                                   "writable":w.get("writable",False),"task":t},
                                  sort_keys=True).encode())
         return root,t,signature
-    def _visible(self,j):
-        self.bridge.workspace(j["workspace"])
-        return {k:v for k,v in j.items() if k not in {"signature","cancel_requested"}}
-    def list(self):
+    def _root_signature(self,workspace):
+        root,_=self.bridge.workspace(workspace)
+        return sha(json.dumps([str(root),self.bridge.roots[workspace][1]]).encode())
+    def _visible(self,j,local=False):
+        if not local:
+            require(j.get("root_signature")==self._root_signature(j["workspace"]),
+                    "Job belongs to a different or revoked workspace root.")
+        return {k:v for k,v in j.items() if k not in {"signature","root_signature","cancel_requested"}}
+    def list(self,local=False):
         rows=[]
         for p in self.dir.glob("*.json"):
             try:
                 j=self._get(p.stem)
-                if j["workspace"] in self.bridge.roots: rows.append(self._visible(j))
+                if local or j["workspace"] in self.bridge.roots: rows.append(self._visible(j,local))
             except BridgeError: continue
         return sorted(rows,key=lambda j:j["created_at"],reverse=True)[:100]
     def request(self,workspace,task):
@@ -79,6 +84,7 @@ class Jobs:
                     for j in [self._get(p.stem)] if j["status"] in ACTIVE]
             require(len(active)<25,"Too many active jobs; cancel or finish pending jobs locally.")
             j={"id":uuid.uuid4().hex,"workspace":workspace,"task":task,"signature":signature,
+               "root_signature":self._root_signature(workspace),
                "status":"pending_approval","created_at":time.time(),"exit_code":None,
                "output_truncated":False,"cancel_requested":False}
             self._save(j)
@@ -115,14 +121,14 @@ class Jobs:
                 j["status"]="launch_failed"; self._save(j)
                 raise BridgeError("Task worker could not start.") from e
         return self.status(job)
-    def status(self,job):
+    def status(self,job,local=False):
         j=self._get(job)
-        visible=self._visible(j)
+        visible=self._visible(j,local)
         if j["status"] in {"running","queued","cancelling"} and time.time()-j["updated_at"]>15:
             visible["warning"]="Worker heartbeat is stale. Do not assume the task stopped or retry it blindly; inspect locally."
         return visible
-    def output(self,job,offset=0):
-        j=self._get(job); self._visible(j)
+    def output(self,job,offset=0,local=False):
+        j=self._get(job); self._visible(j,local)
         require(type(offset) is int and 0<=offset<=OUTPUT_LIMIT,"Invalid output offset.")
         path=self.dir/(job+".log")
         try:
@@ -132,16 +138,16 @@ class Jobs:
             data=b""; end=offset; size=0
         return {"id":job,"text":data.decode("utf-8","replace"),"next_offset":end,
                 "more_available":end<size,"output_truncated":j["output_truncated"],"status":j["status"]}
-    def cancel(self,job):
+    def cancel(self,job,local=False):
         with self.bridge.mutation():
-            j=self._get(job); self._visible(j)
+            j=self._get(job); self._visible(j,local)
             require(j["status"] in ACTIVE,"Job is no longer active.")
             if j["status"]=="pending_approval":
                 j["status"]="cancelled"
             else:
                 j["cancel_requested"]=True; j["status"]="cancelling"
             self._save(j)
-        return self.status(job)
+        return self.status(job,local)
     def worker(self,job):
         # Only a locally launched worker sees this CLI command. MCP does not expose it.
         with self.bridge.mutation():
@@ -159,7 +165,8 @@ class Jobs:
         try:
             # Child process runs locally under the owner's OS account. This is NOT a sandbox.
             # No untrusted command arguments or shell evaluation are accepted through MCP.
-            proc=subprocess.Popen(t["argv"],cwd=root,env=environment(),stdin=subprocess.DEVNULL,
+            task_env=environment(); task_env.update(t.get("env",{}))
+            proc=subprocess.Popen(t["argv"],cwd=root,env=task_env,stdin=subprocess.DEVNULL,
                                   stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                                   start_new_session=True,close_fds=True)
             deadline=time.monotonic()+t.get("timeout_sec",300)

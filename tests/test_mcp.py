@@ -102,7 +102,7 @@ class MCPWorkflow(unittest.IsolatedAsyncioTestCase):
         result=subprocess.run(self.cmd+["workspace-add","--workspace","another","--root",str(other)],
                               cwd=self.project,capture_output=True,text=True,check=True)
         self.assertFalse(json.loads(result.stdout)["workspaces"][0]["writable"])
-        result=subprocess.run(self.cmd+["task-add","--workspace","another","--name","check","--timeout","10","--",
+        result=subprocess.run(self.cmd+["task-add","--workspace","another","--name","check","--timeout","10","--env","CI=true","--",
                                         sys.executable,"-c","print('ok')"],cwd=self.project,capture_output=True,text=True,check=True)
         self.assertFalse(json.loads(result.stdout)["auto_approve"])
         bad=subprocess.run(self.cmd+["task-add","--workspace","another","--name","bad","--","not-absolute"],

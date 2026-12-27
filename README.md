@@ -17,7 +17,7 @@ A Mac-first, self-hosted development bridge for working on projects such as Reel
 | Request a build or test | `request_task` (fixed local task, approval by default) |
 | Monitor background work | `list_jobs`, `job_status`, `job_output`, `cancel_job` |
 
-There is no remote shell, OS-wide browsing, remote permission editing, file deletion, credential collection, SSH key access, or screen control. Writes are disabled until the owner explicitly enables them per workspace. Local tasks are **not** an OS sandbox: build/test code runs as the account that runs CompCommand. See [security notes](docs/SECURITY.md) before enabling unattended tasks.
+There is no remote shell, OS-wide browsing, remote permission editing, file deletion, credential collection, SSH key access, or screen control. File edits are disabled until the owner explicitly enables them per workspace. Locally approved task execution is a separate permission: a task can write files even when file tools are read-only. Local tasks are **not** an OS sandbox: build/test code runs as the account that runs CompCommand. See [security notes](docs/SECURITY.md) before enabling unattended tasks.
 
 ## 1. Install on the Mac
 
@@ -61,7 +61,16 @@ To configure a build/test task, use an executable's absolute path and fixed argu
 "$CC" task-add --workspace reelforge --name test --timeout 900 -- /opt/homebrew/bin/npm test
 ```
 
-No automatic installs, pushes or package replacements are built in. An owner can define a specific trusted release task separately. Do not provide arbitrary command strings to the assistant.
+ReelForge may need additional fixed build variables. Specify them locally with repeated `--env NAME=VALUE` before the `--` separator. For example:
+
+```bash
+"$CC" task-add --workspace reelforge --name test-media --timeout 900 \
+  --env FFMPEG_PATH=/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg \
+  --env FFPROBE_PATH=/opt/homebrew/opt/ffmpeg-full/bin/ffprobe \
+  -- /opt/homebrew/bin/npm test
+```
+
+The build-variable allowlist does not accept API keys or passwords. No automatic installs, pushes or package replacements are built in. An owner can define a specific trusted release task separately. Do not provide arbitrary command strings to the assistant.
 
 ## 3. Connect a client
 
@@ -106,7 +115,7 @@ python -m pip install .
 python -m unittest discover -s tests -v
 ```
 
-Tests use disposable directories and a real MCP SDK client communicating with the subprocess. They cover the entire small edit → request → owner approve → execute → result flow, background reconnects, rejected path traversal/symlink/hardlink access, optimistic concurrency, cancellation, timeout and bounded output. They never touch the owner's projects. The CI pipeline is intended to exercise macOS/Linux with Python 3.11 and 3.12. See [acceptance criteria](docs/TESTING.md).
+Tests use disposable directories and a real MCP SDK client communicating with the subprocess. They cover the entire small edit → request → owner approve → execute → result flow, background reconnects, rejected path traversal/symlink/hardlink access, optimistic concurrency, cancellation, timeout and bounded output. They never touch the owner's projects. The CI pipeline is intended to exercise macOS/Linux with Python 3.11, 3.12 and 3.14. See [acceptance criteria](docs/TESTING.md).
 
 ### Stop or revoke
 

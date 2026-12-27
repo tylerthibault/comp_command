@@ -180,6 +180,28 @@ class Fixture(unittest.TestCase):
         self.assertEqual(self.jobs.status(r["id"])["status"],"cancelled")
         with self.assertRaises(BridgeError): self.jobs.request("demo","rm -rf /")
         with self.assertRaises(BridgeError): self.jobs.status("../config.json")
+    def test_fixed_build_env_and_reject_secrets(self):
+        self.body["workspaces"]["demo"]["tasks"]["custom"]={
+            "argv":[sys.executable,"-c","import os; print(os.environ['FFMPEG_PATH'])"],
+            "timeout_sec":5,"env":{"FFMPEG_PATH":"/example/ffmpeg"}}
+        self.save()
+        job=self.jobs.request("demo","custom"); self.jobs.approve(job["id"])
+        self.assertEqual(self.wait_job(job["id"])["status"],"succeeded")
+        self.assertIn("/example/ffmpeg",self.jobs.output(job["id"])["text"])
+        self.body["workspaces"]["demo"]["tasks"]["custom"]["env"]["CONTROL_PLANE_API_KEY"]="no"
+        self.save()
+        with self.assertRaises(BridgeError): Bridge(self.config)
+    def test_revoked_job_root(self):
+        job=self.jobs.request("demo","test")
+        other=self.home/"other"; other.mkdir()
+        self.body["workspaces"]["demo"]["root"]=str(other)
+        self.save()
+        new=Jobs(Bridge(self.config))
+        with self.assertRaises(BridgeError): new.status(job["id"])
+        with self.assertRaises(BridgeError): new.output(job["id"])
+        self.assertEqual(new.list(),[])
+        self.assertEqual(new.list(local=True)[0]["id"],job["id"])
+        self.assertEqual(new.cancel(job["id"],local=True)["status"],"cancelled")
     def test_auto_approved_explicit(self):
         self.body["workspaces"]["demo"]["tasks"]["test"]["auto_approve"]=True
         self.save()

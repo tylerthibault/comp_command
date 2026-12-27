@@ -8,7 +8,7 @@ Run `python -m unittest discover -s tests -v` after any change.
 | Absolute paths, traversal, hidden/protected paths, symlinks, hardlinks, special files, large files, read-only and config rejection | Core negative tests |
 | Simultaneous writers cannot both overwrite a file with the same hash | Concurrent edit test |
 | Local approval by default; exact fixed configured tasks; changed rule and unknown task rejection | Job tests |
-| Asynchronous success/failure/timeout/cancellation, credential not inherited, bounded output | Job tests |
+| Asynchronous success/failure/timeout/cancellation, credential not inherited, allowlisted build environment, revoked root/job access, bounded output | Job tests |
 | Real stdio initialize/list_tools/read/write/approve/poll/log flow, write revocation without restart, audit excludes content | MCP process integration tests |
 | Reconnect while task runs | Actual SDK subprocess integration |
 | Local setup, additional workspace, fixed command authoring, and doctor | CLI integration |

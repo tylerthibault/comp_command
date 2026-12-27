@@ -31,6 +31,8 @@ def main():
     add.add_argument("--timeout",type=int,default=300)
     add.add_argument("--auto-approve",action="store_true")
     add.add_argument("--replace",action="store_true")
+    add.add_argument("--env",action="append",default=[],metavar="NAME=VALUE",
+                     help="Fixed allowlisted build variable; never enter a credential.")
     add.add_argument("argv",nargs=argparse.REMAINDER)
     inspect=sub.add_parser("inspect",help="Show exact current command and approval policy for a job.")
     inspect.add_argument("job")
@@ -71,23 +73,29 @@ def main():
                 dump_atomic(cfg,b.data)
             print(json.dumps({"workspaces":Bridge(cfg).workspaces()},indent=2)); return
         if args.command=="task-add":
-            from .core import NAME
+            from .core import NAME,TASK_ENV_KEYS
             command=args.argv[1:] if args.argv[:1]==["--"] else args.argv
             require(NAME.fullmatch(args.name) and 1<=len(command)<=64 and 1<=args.timeout<=3600 and
                     len(command[0])<=2048 and os.path.isabs(command[0]) and os.access(command[0],os.X_OK) and
                     Path(command[0]).is_file() and all(len(x)<=2048 and "\x00" not in x for x in command),
                     "Use a valid task name, an existing absolute executable, and 1–3600 second timeout.")
+            env={}
+            for entry in args.env:
+                key,sep,value=entry.partition("=")
+                require(sep and key in TASK_ENV_KEYS and key not in env and len(value)<=4096 and "\x00" not in value,
+                        "Invalid, duplicate, or unapproved build environment variable.")
+                env[key]=value
             with b.mutation():
                 b=Bridge(cfg)
                 _,workspace=b.workspace(args.workspace)
                 tasks=workspace.setdefault("tasks",{})
                 require(args.name not in tasks or args.replace,"Task already exists; use --replace explicitly.")
                 require(len(tasks)<32 or args.name in tasks,"Workspace already has 32 tasks.")
-                tasks[args.name]={"argv":command,"timeout_sec":args.timeout,"auto_approve":args.auto_approve}
+                tasks[args.name]={"argv":command,"timeout_sec":args.timeout,"auto_approve":args.auto_approve,"env":env}
                 dump_atomic(cfg,b.data)
             Bridge(cfg)
             print(json.dumps({"workspace":args.workspace,"task":args.name,"argv":command,
-                              "auto_approve":args.auto_approve},indent=2)); return
+                              "auto_approve":args.auto_approve,"env_names":sorted(env)},indent=2)); return
         if args.command=="serve":
             from .server import make_server
             make_server(cfg).run(transport="stdio"); return
@@ -97,16 +105,16 @@ def main():
             print(json.dumps({"version":__version__,"config":str(cfg),"workspaces":b.workspaces(),"transport":"stdio","ok":True},indent=2)); return
         jobs=Jobs(b)
         if args.command=="_worker": jobs.worker(args.job); return
-        if args.command=="jobs": result=jobs.list()
+        if args.command=="jobs": result=jobs.list(local=True)
         elif args.command=="inspect":
             job=jobs._get(args.job); root,t,signature=jobs._task(job["workspace"],job["task"])
             result={**jobs.status(args.job),"root":str(root),"argv":t["argv"],
                     "timeout_sec":t.get("timeout_sec",300),"auto_approve":t.get("auto_approve",False),
-                    "same_policy":signature==job["signature"]}
+                    "same_policy":signature==job["signature"],"env_names":sorted(t.get("env",{}))}
         elif args.command=="approve": result=jobs.approve(args.job)
-        elif args.command=="cancel": result=jobs.cancel(args.job)
-        elif args.command=="status": result=jobs.status(args.job)
-        elif args.command=="output": result=jobs.output(args.job)
+        elif args.command=="cancel": result=jobs.cancel(args.job,local=True)
+        elif args.command=="status": result=jobs.status(args.job,local=True)
+        elif args.command=="output": result=jobs.output(args.job,local=True)
         print(json.dumps(result,indent=2))
     except (BridgeError,OSError) as e:
         print(f"CompCommand: {e}",file=sys.stderr); sys.exit(1)
