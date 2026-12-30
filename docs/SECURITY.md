@@ -44,7 +44,7 @@ forms. Visual sessions are disabled by default, 15 minutes long, and start
 paused. The broker binds to loopback using a private per-process bearer
 credential stored in the owner-only state directory. No credential is exposed
 to MCP callers or browsers. The existing MCP connection is still required;
-the broker refuses browser-origin requests. Screenshots and typed text are not
+the broker refuses browser-origin requests. A session binds to the first MCP server connection that takes a snapshot; a different connection must be re-enabled locally. Screenshots and typed text are not
 stored by the bridge, and audit records contain operation names only.
 
 Browser interaction is limited to a disposable, separate page in a new browser

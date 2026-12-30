@@ -187,6 +187,7 @@ class Visual:
         self.backend=None
         self.deadline=0
         self.paused=True
+        self.caller=None
         self.executor=None
         self.listener=None
         self.lock_file=None
@@ -273,6 +274,7 @@ class Visual:
             self.backend=None
         self.deadline=0
         self.paused=True
+        self.caller=None
 
     def start_browser(self,url,additional=""):
         origin(url)  # reject before starting broker
@@ -313,6 +315,7 @@ class Visual:
         def change():
             require(self._status()["active"],"No active visual session.")
             self.paused=paused
+            self.caller=None
             self.backend.snapshot_id=None
         self._submit(change)
 
@@ -322,6 +325,8 @@ class Visual:
 
     def remote(self,request):
         op=request.get("op")
+        caller=request.get("caller")
+        require(isinstance(caller,str) and 1<=len(caller)<=80,"Missing visual connection identity.")
         require(op in {"status","snapshot","click","scroll","type","navigate","native_press","native_set","stop"},
                 "Unknown visual operation. Only the owner can start or enable a session.")
         def call():
@@ -329,9 +334,15 @@ class Visual:
                 self._stop();return {"active":False}
             status=self._status()
             if op=="status":
+                if self.caller is not None and self.caller!=caller:
+                    return {**{k:v for k,v in status.items() if k!="url"},"paused":True,"reconnect_requires_enable":True}
                 return {k:v for k,v in status.items() if k!="url"} if status.get("paused") else status
             require(status["active"] and not status["paused"],"Visual control is paused, off or expired. Enable it locally in CCW.")
-            if op=="snapshot": return self.backend.snapshot()
+            require(self.caller in (None,caller),"The MCP connection changed. Pause and enable again in CCW.")
+            if op=="snapshot":
+                self.caller=caller
+                return self.backend.snapshot()
+            require(self.caller==caller,"Take a snapshot first on this connection.")
             return self.backend.action(op,request)
         return self._submit(call,remote=True)
 
@@ -346,7 +357,7 @@ class Visual:
             self.lock_file.close()
 
 
-def client(bridge,op,**args):
+def client(bridge,op,*,caller="local-test",**args):
     path=bridge.state/"visual.json"
     if not path.exists():
         if op in {"status","stop"}: return {"active":False}
@@ -357,7 +368,7 @@ def client(bridge,op,**args):
         registration=json.loads(path.read_text(encoding="utf-8"))
         require(type(registration["port"]) is int and 1<=registration["port"]<=65535,"Invalid visual broker.")
         con=http.client.HTTPConnection("127.0.0.1",registration["port"],timeout=28)
-        payload=json.dumps({"op":op,**args}).encode()
+        payload=json.dumps({"op":op,"caller":caller,**args}).encode()
         require(len(payload)<=MAX_REQUEST,"Visual request too large.")
         con.request("POST","/action",body=payload,headers={"Content-Type":"application/json","Authorization":"Bearer "+registration["token"]})
         response=con.getresponse(); raw=response.read(MAX_REPLY+1)

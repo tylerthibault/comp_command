@@ -43,6 +43,8 @@ class VisualTests(unittest.TestCase):
         self.v.pause(False)
         result=client(self.bridge,"snapshot")
         token=result["snapshot_id"]
+        self.assertTrue(client(self.bridge,"status",caller="new-connection")["reconnect_requires_enable"])
+        with self.assertRaises(BridgeError):client(self.bridge,"snapshot",caller="new-connection")
         self.assertEqual(client(self.bridge,"click",snapshot_id=token,x=1,y=1)["action"],"click")
         with self.assertRaises(BridgeError):client(self.bridge,"click",snapshot_id=token,x=1,y=1)
         with self.assertRaises(BridgeError):client(self.bridge,"start_browser",url="https://example.org")

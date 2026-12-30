@@ -223,4 +223,4 @@ production-ready. No multi-cursor or background desktop surveillance is provided
 Visual tools are advertised over the existing MCP bridge. A connector may need
 to refresh the tool list following an update/reconnect; a healthy local
 dashboard does not prove the remote tunnel works. Use visual_status to confirm
-the session and use visual_stop to end remotely when finished.
+the session and use visual_stop to end remotely when finished. A changed MCP server connection requires locally pausing and enabling again.
