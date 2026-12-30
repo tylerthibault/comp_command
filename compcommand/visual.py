@@ -9,6 +9,7 @@ import json
 import os
 import secrets
 import shutil
+from socketserver import TCPServer
 import sys
 import threading
 import time
@@ -177,6 +178,14 @@ class Browser:
             except Exception: pass
 
 
+class _LoopbackServer(ThreadingHTTPServer):
+    def server_bind(self):
+        # No reverse DNS is needed for this private IPC endpoint. On macOS,
+        # HTTPServer.server_bind calls getfqdn(), which can block for seconds.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 class Visual:
     """Local dashboard owns the session and one serial worker; no remote start."""
     def __init__(self, config, browser_factory=Browser, clock=time.monotonic):
@@ -202,6 +211,7 @@ class Visual:
             self._start_broker_locked()
 
     def _start_broker_locked(self):
+        require(not self.stopping.is_set(),"Visual dashboard is closed.")
         if self.listener: return
         lock=(self.state/"visual.lock").open("a",encoding="utf-8")
         try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -237,11 +247,30 @@ class Visual:
                 self.send_header("Content-Length",str(len(payload))); self.end_headers()
                 try: self.wfile.write(payload)
                 except OSError: pass
-        self.listener=ThreadingHTTPServer(("127.0.0.1",0),Handler)
-        self.listener.daemon_threads=True
-        dump_atomic(self.state/"visual.json",{"port":self.listener.server_port,"token":self.token})
-        threading.Thread(target=self.listener.serve_forever,kwargs={"poll_interval":.2},daemon=True).start()
-        self.watch=threading.Thread(target=self._watch,daemon=True); self.watch.start()
+        listener=None
+        serving=False
+        published=False
+        try:
+            listener=_LoopbackServer(("127.0.0.1",0),Handler)
+            listener.daemon_threads=True
+            dump_atomic(self.state/"visual.json",{"port":listener.server_port,"token":self.token})
+            published=True
+            self.listener=listener
+            threading.Thread(target=listener.serve_forever,kwargs={"poll_interval":.2},daemon=True).start()
+            serving=True
+            self.watch=threading.Thread(target=self._watch,daemon=True)
+            self.watch.start()
+        except Exception:
+            # Startup is all-or-nothing. Never leak a socket, executor, or
+            # owner lock if registration, binding, or thread startup fails.
+            if listener:
+                if serving: listener.shutdown()
+                listener.server_close()
+            if published: (self.state/"visual.json").unlink(missing_ok=True)
+            self.executor.shutdown(wait=True,cancel_futures=True)
+            lock.close()
+            self.listener=self.executor=self.lock_file=self.token=self.watch=None
+            raise
 
     def _watch(self):
         while not self.stopping.wait(.5):
@@ -347,14 +376,21 @@ class Visual:
         return self._submit(call,remote=True)
 
     def close(self):
-        if not self.executor or self.stopping.is_set(): return
-        try: self.stop()
-        finally:
-            self.stopping.set()
-            self.listener.shutdown();self.listener.server_close()
-            self.executor.shutdown(wait=True,cancel_futures=True)
-            (self.state/"visual.json").unlink(missing_ok=True)
-            self.lock_file.close()
+        # Serialize with broker initialization so dashboard shutdown cannot
+        # race a partially constructed listener.
+        with self.start_lock:
+            if self.stopping.is_set(): return
+            try:
+                if self.executor: self.stop()
+            finally:
+                self.stopping.set()
+                if self.listener:
+                    self.listener.shutdown();self.listener.server_close()
+                if self.executor:
+                    self.executor.shutdown(wait=True,cancel_futures=True)
+                if self.lock_file:
+                    try: (self.state/"visual.json").unlink(missing_ok=True)
+                    finally: self.lock_file.close()
 
 
 def client(bridge,op,*,caller="local-test",**args):

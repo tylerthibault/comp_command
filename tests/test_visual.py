@@ -64,6 +64,23 @@ class VisualTests(unittest.TestCase):
         self.assertTrue(client(self.bridge,"status")["paused"])
         self.v.close()
         self.assertFalse(client(self.bridge,"status")["active"])
+    def test_loopback_broker_bypasses_reverse_dns(self):
+        from unittest.mock import patch
+        # A slow or broken reverse resolver must not block owner startup.
+        with patch("socket.getfqdn",side_effect=AssertionError("must not resolve loopback")):
+            self.v.start_browser("https://example.com")
+            self.assertTrue(client(self.bridge,"status")["paused"])
+    def test_broker_registration_failure_releases_resources(self):
+        from unittest.mock import patch
+        with patch("compcommand.visual.dump_atomic",side_effect=OSError("simulated write failure")):
+            with self.assertRaises(OSError):self.v.start_browser("https://example.com")
+        self.assertIsNone(self.v.listener)
+        self.assertIsNone(self.v.executor)
+        self.assertIsNone(self.v.lock_file)
+        self.assertFalse((self.bridge.state/"visual.json").exists())
+        # The owner can retry without a leaked lock or half-created listener.
+        self.v.start_browser("https://example.com")
+        self.assertTrue(client(self.bridge,"status")["paused"])
     def test_origins(self):
         for invalid in ("file:///etc/passwd","http://localhost:8000","http://foo.localhost","http://127.0.0.1:9",
                         "http://127.1","http://2130706433","http://0x7f000001","http://[::1]",
