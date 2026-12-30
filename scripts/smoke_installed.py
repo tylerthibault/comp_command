@@ -30,7 +30,7 @@ async def main(executable):
                     if r.isError: raise RuntimeError(r.content)
                     return r.structuredContent.get("result",r.structuredContent) if r.structuredContent else json.loads(r.content[0].text)
                 assert (await call("list_workspaces"))["workspaces"][0]["name"]=="sandbox"
-                assert (await call("bridge_health"))["version"]=="0.3.2"
+                assert (await call("bridge_health"))["version"]=="0.4.0"
                 await call("write_text",workspace="sandbox",path="test.txt",text="installed smoke",expected_sha256=None)
                 info=await call("file_info",workspace="sandbox",path="test.txt")
                 copied=await call("copy_file",workspace="sandbox",source="test.txt",destination="copy.txt",expected_version=info["version"])

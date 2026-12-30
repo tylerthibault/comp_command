@@ -34,3 +34,18 @@ The loopback dashboard uses `Referrer-Policy: same-origin`; authenticated same-o
 - Browser setup wizard registers a bounded owner-selected folder, reviews file access, media configuration and fixed tasks, then saves only after explicit confirmation; existing configuration is preserved unless intentionally changed.
 - Replayed, stale and forged approvals, duplicate/overlapping workspace roots, invalid executable paths, and disallowed build variables are refused.
 - Real Chromium verifies guided project registration and local automatic sign-in; HTTP tests verify token replay/expiry, origin, cookie host binding and CSRF. Fake tunnel tests exercise one-command startup, normal exit, and Ctrl+C without enrolling or contacting a real tunnel.
+
+### Visual control regression
+The default suite tests the actual loopback owner dashboard authorization and
+private broker, expiry and revocation, URL/operation validation, and a fake Mac
+Accessibility adapter. To run the optional real Chromium fixture:
+```sh
+COMPCOMMAND_TEST_VISUAL_BROWSER=1 COMPCOMMAND_TEST_CHROMIUM=/path/to/chrome \
+  python -m unittest discover -s tests -p test_visual.py -v
+```
+The fixture expressly permits just its disposable local test page; real
+sessions never permit loopback. It checks screenshot JPEG, clicks, ordinary
+text, password field refusal and unapproved navigation. On the physical Mac,
+test the visible browser, manual login while paused, stop and expiry, then
+open TextEdit, authorize macOS Accessibility, inspect/press/modify supported
+controls and stop. Never perform native tests on real personal documents.

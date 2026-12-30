@@ -419,6 +419,34 @@ def _updates_panel(server):
     return "".join(out)
 
 
+def _visual_panel(server):
+    from .native_visual import APPS
+    status=server.visual.status()
+    out=['<section class="card"><div class="row"><h2>Visual Control</h2><a href="/">Dashboard</a></div>',
+        '<p class="muted">Browser and native-app control is separate from project permissions. Sessions last 15 minutes, begin paused, and require you to enable remote control locally. No existing browser profile or unrestricted desktop access.</p>']
+    if status.get("active"):
+        target=status.get("url",status.get("application",""))
+        out.append(f'<p class="flash"><strong>{"Paused" if status.get("paused") else "Remote control enabled"}</strong> · {esc(target)} · {status["seconds_remaining"]} seconds left</p>')
+        if status.get("paused"):
+            out.append('<p>Sign in directly in the controlled window if needed. Then click Enable remote control below and return to the selected window. Never share passwords, two-factor codes, or other private information in chat.</p>')
+            out.append(_form(server.csrf,"visual_resume",body=_button("Enable remote control","primary")))
+        else:
+            out.append(_form(server.csrf,"visual_pause",body=_button("Pause remote control","primary")))
+        out.append(_form(server.csrf,"visual_stop",body=_button("Stop session","danger")))
+        out.append('<p><a class="button" href="/visual">Refresh status</a></p>')
+    else:
+        out.append('<p class="tag">OFF · no remote visual access</p><h3>Browser</h3><p>Opens a new visible, temporary browser window. Only explicitly allowed HTTP(S) origins can load. No existing cookies or profile, file uploads, downloads, new tabs, or browser settings. Some sites require additional origins.</p>')
+        out.append(_form(server.csrf,"visual_browser",body=('<label class="field">Start URL<input name="url" type="url" placeholder="https://example.com" required></label>'
+            '<label class="field">Other approved origins (space-separated, optional)<input name="origins" placeholder="https://login.example.com"></label>'
+            '<label><input type="checkbox" name="consent" value="yes" required> I authorize visual access to this temporary browser and its approved sites.</label>'
+            +_button("Open controlled browser","primary"))))
+        out.append('<h3>Native app (experimental, macOS)</h3><p>Open one supported application first, then grant macOS Accessibility permission only if prompted. Native control reads labels and interacts with selected accessibility controls, not the entire screen.</p>')
+        options=''.join(f'<option value="{esc(k)}">{esc(v)}</option>' for k,v in APPS.items())
+        out.append(_form(server.csrf,"visual_native",body=f'<label class="field">Running app<select name="app">{options}</select></label><label><input type="checkbox" name="consent" value="yes" required> I authorize interaction with this app’s supported controls.</label>'+_button("Prepare native session")))
+    out.append('</section>')
+    return ''.join(out)
+
+
 class _DashboardServer(ThreadingHTTPServer):
     daemon_threads=True
     allow_reuse_address=False
@@ -429,6 +457,8 @@ class _DashboardServer(ThreadingHTTPServer):
         from .wizard import Drafts
         self.setup_drafts=Drafts()
         self.updates=Updates(self.config)
+        from .visual import Visual
+        self.visual=Visual(self.config)
         self.csrf=secrets.token_urlsafe(32)
         self.owner_password=secrets.token_urlsafe(24)
         self._auth_value=("owner:"+self.owner_password).encode("ascii")
@@ -446,6 +476,7 @@ class _DashboardServer(ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
     def server_close(self):
+        if hasattr(self,"visual"): self.visual.close()
         if hasattr(self,"updates"): self.updates.close()
         if hasattr(self,"browser_session"):
             self.browser_session.close()
@@ -519,7 +550,7 @@ class _DashboardHandler(BaseHTTPRequestHandler):
 
     def _main(self):
         b=Bridge(self.server.config)
-        return _page("Dashboard",'<section class="card row"><div><h2>Software updates</h2><p class="muted">Install new CompCommand versions without registering tasks.</p></div><a class="button primary" href="/updates">Updates</a></section>'+_jobs_panel(Jobs(b),self.server.csrf)+_workspace_panel(b,self.server.csrf))
+        return _page("Dashboard",'<section class="card row"><div><h2>Visual Control</h2><p class="muted">Start, pause, or stop a controlled browser or native app.</p></div><a class="button primary" href="/visual">Visual Control</a></section><section class="card row"><div><h2>Software updates</h2><p class="muted">Install new CompCommand versions without registering tasks.</p></div><a class="button primary" href="/updates">Updates</a></section>'+_jobs_panel(Jobs(b),self.server.csrf)+_workspace_panel(b,self.server.csrf))
 
     def do_GET(self):
         try:
@@ -536,6 +567,8 @@ class _DashboardHandler(BaseHTTPRequestHandler):
             require(not parsed.scheme and not parsed.netloc, "Invalid dashboard URL.")
             if parsed.path=="/" and not parsed.query:
                 self._respond(self._main())
+            elif parsed.path=="/visual" and not parsed.query:
+                self._respond(_page("Visual Control",_visual_panel(self.server)))
             elif parsed.path=="/updates" and not parsed.query:
                 self._respond(_page("Updates", _updates_panel(self.server)))
             elif parsed.path=="/setup":
@@ -578,7 +611,21 @@ class _DashboardHandler(BaseHTTPRequestHandler):
             if not secrets.compare_digest(csrf,self.server.csrf):
                 self._error("Invalid dashboard form token.",HTTPStatus.FORBIDDEN); return
             action=_one(form,"action","")
-            if action in ("update_check","update_install","update_restart"):
+            if action in ("visual_browser","visual_native","visual_pause","visual_resume","visual_stop"):
+                if action in ("visual_browser","visual_native"):
+                    require(_flag(form,"consent"),"Explicit owner visual control consent is required.")
+                    require(self.server.updates.snapshot()[0] not in {"installing","restarting"},"Wait until the update completes.")
+                    if action=="visual_browser":
+                        self.server.visual.start_browser(_one(form,"url",""),_one(form,"origins",""))
+                    else:
+                        self.server.visual.start_native(_one(form,"app",""))
+                elif action=="visual_pause": self.server.visual.pause(True)
+                elif action=="visual_resume": self.server.visual.pause(False)
+                else: self.server.visual.stop()
+                location="/visual"
+            elif action in ("update_check","update_install","update_restart"):
+                if action in ("update_install","update_restart"):
+                    self.server.visual.stop()
                 updates = self.server.updates
                 if action == "update_check": updates.check()
                 elif action == "update_install": updates.install(_one(form,"commit",""))

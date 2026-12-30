@@ -80,6 +80,24 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(headers["Referrer-Policy"],"same-origin")
         self.assertIn("default-src 'none'",headers["Content-Security-Policy"])
 
+    def test_visual_owner_only_session(self):
+        from test_visual import FakeBrowser
+        from compcommand.visual import client
+        self.server.visual.browser_factory=FakeBrowser
+        self.assertIn("Visual Control",self.request(path="/visual")[1])
+        self.assertEqual(self.request(path="/visual",authenticate=False)[0],401)
+        self.assertEqual(self.post("visual_browser",url="https://example.com",consent="yes",csrf="wrong")[0],403)
+        self.assertEqual(self.post("visual_browser",url="https://example.com")[0],400)
+        self.assertFalse(client(Bridge(self.cfg),"status")["active"])
+        self.assertEqual(self.post("visual_browser",url="https://example.com",consent="yes")[0],303)
+        self.assertTrue(client(Bridge(self.cfg),"status")["paused"])
+        self.assertEqual(self.post("visual_resume")[0],303)
+        self.assertFalse(client(Bridge(self.cfg),"status")["paused"])
+        self.assertEqual(self.post("visual_pause")[0],303)
+        self.assertTrue(client(Bridge(self.cfg),"status")["paused"])
+        self.assertEqual(self.post("visual_stop")[0],303)
+        self.assertFalse(client(Bridge(self.cfg),"status")["active"])
+
     def test_local_owner_session_authentication(self):
         status,text,headers=self.request(authenticate=False)
         self.assertEqual(status,401)

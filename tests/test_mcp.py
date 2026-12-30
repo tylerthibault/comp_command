@@ -49,13 +49,17 @@ class MCPWorkflow(unittest.IsolatedAsyncioTestCase):
                                        "write_text","patch_text","create_directory","request_task","list_jobs","job_status","job_output","cancel_job",
                                        "bridge_health","job_summary","read_text_excerpt","git_status","git_diff",
                                        "file_info","copy_file","move_file","trash_file","list_trash","restore_file",
-                                       "probe_media","sample_frames","audio_activity","transcribe_media","scene_changes","preview_file_ops"})
+                                       "probe_media","sample_frames","audio_activity","transcribe_media","scene_changes","preview_file_ops",
+                                       "visual_status","visual_stop","visual_snapshot","visual_click","visual_scroll","visual_type","visual_navigate","visual_native_press","visual_native_set"})
                 self.assertTrue(next(t for t in tools if t.name=="read_text").annotations.readOnlyHint)
                 self.assertFalse(next(t for t in tools if t.name=="request_task").annotations.readOnlyHint)
                 async def call(name,**kw):
                     return self.payload(await client.call_tool(name,kw))
                 self.assertEqual((await call("list_workspaces"))["workspaces"][0]["name"],"demo")
-                self.assertEqual((await call("bridge_health"))["version"],"0.3.2")
+                self.assertEqual((await call("bridge_health"))["version"],"0.4.0")
+                self.assertFalse((await call("visual_status"))["active"])
+                self.assertTrue((await client.call_tool("visual_snapshot",{})).isError)
+                self.assertFalse((await call("visual_stop"))["active"])
                 first=await call("write_text",workspace="demo",path="hello.txt",text="initial",expected_sha256=None)
                 read=await call("read_text",workspace="demo",path="hello.txt")
                 self.assertEqual(read["sha256"],first["sha256"])

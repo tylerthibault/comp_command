@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "compcommand"
-version = "0.3.2"
+version = "0.4.0"
 description = "Owner-scoped local development bridge over MCP"
 requires-python = ">=3.11"
-dependencies = ["mcp==1.29.0"]
+dependencies = ["mcp==1.29.0", "playwright>=1.51,<2", "pyobjc-framework-ApplicationServices>=11; sys_platform == 'darwin'", "pyobjc-framework-Cocoa>=11; sys_platform == 'darwin'"]
 
 [project.scripts]
 compcommand = "compcommand.__main__:main"
