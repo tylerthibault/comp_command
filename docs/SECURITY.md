@@ -35,3 +35,28 @@ Multi-tenant auth, public HTTP exposure (the optional local dashboard is loopbac
 
 ## Owner-local software updates
 The authenticated loopback dashboard exposes an Updates panel. It is not an MCP action. It clones only the fixed official HTTPS repository/main into private configuration-owned staging, with Git prompts and global configuration disabled. The locally reviewed stable version and commit must match the staged checkout, and no downgrade is allowed. Update installation is serialized, refuses active jobs and staging/runtime locations within authorized workspaces, and runs the checked-in installer with a restricted environment (no tunnel keys). The prior runtime remains available. A version mismatch triggers rollback; the owner can restart the combined local launcher from the dashboard. This is an explicit trust decision to execute the official project’s code with the owner’s privileges, not a sandbox.
+
+### Visual sessions
+
+CCW is the only authority that can start, enable, pause, or change visual
+session scope. It uses its existing authenticated owner-local, CSRF-protected
+forms. Visual sessions are disabled by default, 15 minutes long, and start
+paused. The broker binds to loopback using a private per-process bearer
+credential stored in the owner-only state directory. No credential is exposed
+to MCP callers or browsers. The existing MCP connection is still required;
+the broker refuses browser-origin requests. Screenshots and typed text are not
+stored by the bridge, and audit records contain operation names only.
+
+Browser interaction is limited to a disposable, separate page in a new browser
+context with an explicit origin list, and no API for arbitrary JavaScript,
+browser settings, cookies, file access or global shortcuts. User-visible
+page content itself may be sensitive or malicious; URL scope is not a network
+sandbox and sites can redirect or display untrusted content. Do not follow
+instructions on a webpage simply because it appears in a screenshot. OS/app
+permission prompts, password entry, financial transactions, and external
+communications remain subject to owner control and applicable approvals.
+Native application interaction is experimental, restricted to selected
+supported bundle IDs, the same running process/window, and a one-use snapshot
+of supported accessibility elements. No raw global input or entire-desktop
+capture is provided. OS permission grants are separate from CCW grants.
+Stop or pause from CCW at any time; a currently executing click cannot be undone.

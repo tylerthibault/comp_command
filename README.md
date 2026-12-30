@@ -171,3 +171,56 @@ Disconnect the MCP client/tunnel to stop incoming work. Remove the custom plugin
 - v0.1: scoped development filesystem, exact-text patch, locally authorized named jobs, audit metadata, MCP stdio.
 - v0.2: owner dashboard, more compact code/job results, read-only Git inspection, optional local tunnel launcher and project-scoped file and media workflows. Existing v1 config is preserved. No automatic startup agent, AI API billing, or unrestricted command execution.
 - Windows is not supported by v0.2 (POSIX file descriptors and process groups). macOS/Linux are the intended platforms.
+
+## Visual Control (0.4.0 preview)
+
+CompCommand now has an opt-in visual session, independent of authorized project
+files and build tasks. It does **not** run an AI model or use a paid model API.
+Use the existing local **CCW dashboard → Visual Control**.
+
+**Browser workflow (for example, a Coolify dashboard):**
+
+1. Open Visual Control and enter the exact starting URL. Add any additional
+   exact HTTP(S) origins needed for authentication or the app, separated by
+   spaces. Local loopback, private CCW dashboard, browser settings, and file URLs
+   are refused. A normal LAN address such as a homelab host is supported.
+2. Check the consent box and open a separate, visible Chromium-based browser.
+   Chrome, Brave or Edge must already be installed in /Applications on macOS.
+   The session starts paused. Sign in yourself in that window if needed.
+   Your normal browser profile, cookies, saved passwords and extensions are not
+   imported. Additional origins might be needed for an SSO flow.
+3. Return to CCW and click **Enable remote control**. CompCommand can now return
+   a page screenshot and click, scroll, type plain text in ordinary fields, or
+   navigate within approved sites. Each action uses a fresh one-use snapshot.
+   No arbitrary JavaScript or keyboard shortcuts are exposed. Password and
+   one-time-code fields are blocked from text entry and known password fields
+   are masked in screenshots. Pause before handling sensitive information.
+4. **Pause remote control** preserves the browser for local use but blocks remote
+   snapshots/actions; **Stop session** closes it and discards temporary cookies.
+   A session expires after 15 minutes. Remote clients can end access early but
+   cannot create, enable, extend or change the scope.
+
+This intentionally is not remote desktop sharing. The visible browser window is
+temporary and has a single controlled page. Cross-origin requests are filtered
+to approved origins; page redirects outside the scope stop visual access.
+Downloads, file choosers, popups, browser settings, and WebSockets are not
+supported. Complex websites may be limited; the owner can use their ordinary
+browser for unsupported actions. Visual output can contain whatever a website
+shows inside the approved viewport; do not enable access to a page displaying
+secrets or private data. The bridge never reads cookies or password stores.
+
+**Native applications (experimental on macOS):** open an installed supported
+app first (ReelForge, TextEdit, Preview, Calculator, Pages, Numbers or Keynote).
+Select it in CCW, grant Accessibility permission in macOS System Settings if
+required, and enable remote control, then bring the app to the foreground. The bridge lists accessible control labels
+and supports pressing accessible buttons and editing ordinary text fields,
+rather than recording the screen or injecting global mouse events. App support
+depends on its accessibility tree. Menus, modal dialogs, password fields, file
+managers, terminal apps, System Settings and browser chrome are not controlled.
+Physical Mac verification is still required before treating native support as
+production-ready. No multi-cursor or background desktop surveillance is provided.
+
+Visual tools are advertised over the existing MCP bridge. A connector may need
+to refresh the tool list following an update/reconnect; a healthy local
+dashboard does not prove the remote tunnel works. Use visual_status to confirm
+the session and use visual_stop to end remotely when finished.
